@@ -48,3 +48,10 @@ for each row execute function set_updated_at();
 alter table products   enable row level security;
 alter table sales      enable row level security;
 alter table sale_items enable row level security;
+
+-- Permisos para el backend (service role)
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+alter default privileges in schema public grant all on tables to service_role;
+alter default privileges in schema public grant all on sequences to service_role;
