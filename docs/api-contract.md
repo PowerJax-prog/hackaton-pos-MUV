@@ -63,6 +63,8 @@ Este documento no contiene secretos. Las variables de entorno se describen solo 
 | `GET /api/health` | Ulisses | Existente. Sin cambios. |
 | `GET /api/products/barcode/:barcode` | Martín | Consultar producto por código. |
 | `POST /api/products` | Martín | Registrar producto. |
+| `PUT /api/products/:id` | Martín | Editar producto. **Implementado por Martín; no estaba en la propuesta inicial.** |
+| `DELETE /api/products/:id` | Martín | Desactivar producto (no borra). **Implementado por Martín; no estaba en la propuesta inicial.** |
 | `POST /api/sales` | Ulisses | Crear venta pendiente. |
 | `POST /api/sales/:id/payment` | Ulisses | Generar QR CoDi para la venta. |
 | `GET /api/sales/:id` | Ulisses | Consultar estado de la venta (sondeo desde caja). |
@@ -90,6 +92,48 @@ Entrada: `{ "barcode": "7501055363124", "name": "Cafe 250 g", "priceCents": 7500
 Reglas: `name` de 1 a 120 caracteres; `priceCents` entero de 0 a 10000000 (**PROVISIONAL**).
 
 Respuesta 201: mismo objeto que §2.1. Errores: 400 `VALIDATION_ERROR`, 409 `PRODUCT_BARCODE_EXISTS`.
+
+### 2.2b Productos: implementación real integrada (Martín, `backend/routes/products.js`)
+
+> **Estado:** código integrado el 2026-12-12 desde `origin/feature/productos-scanner` (commit `594bdb1`).
+> §2.1 y §2.2 siguen siendo la **propuesta de contrato externo** (camelCase y errores con `code`). Esta sección
+> documenta lo que el servidor devuelve **hoy**. El formato externo **no se ha cambiado**: está pendiente de confirmar con Verónica (ver §2.2c).
+
+Producto devuelto: `{ "id": "<uuid>", "barcode": "...", "name": "...", "price_cents": 7500 }`. Solo se listan productos activos.
+
+| Método | Ruta | Cuerpo | Respuestas reales |
+|---|---|---|---|
+| GET | `/api/products/barcode/:barcode` | — | 200 producto · 400 `{error}` código inválido · 404 `{error}` no existe o desactivado |
+| POST | `/api/products` | `{ barcode, name, price_cents }` | 201 producto · 400 · 409 código duplicado · 429 límite · si el código pertenece a un producto desactivado, **lo reactiva** y responde 201 |
+| PUT | `/api/products/:id` | cualquiera de `barcode`, `name`, `price_cents` | 200 producto · 400 (incluye `id` inválido y "Nada que actualizar") · 404 · 409 · 429 |
+| DELETE | `/api/products/:id` | — | 200 `{ "ok": true }` (desactiva, no borra) · 400 · 404 · 429 |
+
+Reglas reales: `barcode` de 1 a 64 caracteres (se recorta, texto libre); `name` de 1 a 120; `price_cents` entero de 1 a 100 000 000.
+Errores: `{ "error": "mensaje" }` (sin `code`). En 500 por base de datos: `{ "error": "Error de base de datos", "detail": "<mensaje de Supabase>" }` (ver riesgos en §2.2c).
+Las escrituras (POST, PUT, DELETE) tienen un límite de 60 por minuto por IP, en memoria.
+
+### 2.2c Diferencias pendientes de aprobación del equipo (productos)
+
+Nada de esto se ha cambiado unilateralmente. Responsables propuestos entre paréntesis.
+
+| # | Tema | Propuesta §2.1/§2.2 (Ulisses) | Implementación real (Martín) | Decisión pendiente |
+|---|---|---|---|---|
+| 1 | Nombre del campo de precio | `priceCents` | `price_cents` | Un solo formato externo para productos **y** ventas (Verónica confirma; hay un acuerdo preliminar de snake_case en la base de datos y las RPC). |
+| 2 | Formato de error | `{ "error": { "code", "message" } }` (§1) | `{ "error": "mensaje" }` | Unificar con Verónica; el frontend de productos de Martín ya consume el formato actual. |
+| 3 | Códigos de error | `PRODUCT_NOT_FOUND`, `PRODUCT_BARCODE_EXISTS`, `VALIDATION_ERROR` | No hay `code` | Igual que el punto 2. |
+| 4 | Validación de `barcode` | 8 a 14 dígitos (provisional) | 1 a 64 caracteres | Se acordó 1–64 en la base de datos; falta actualizar §2.1. |
+| 5 | Rango de precio | 0 a 10 000 000 (provisional) | 1 a 100 000 000 | La base de datos exige `unit_price_cents > 0` al vender: **precio 0 no es vendible**. |
+| 6 | Precio vs límite de venta | — | Un producto puede costar hasta $1 000 000 | `MAX_SALE_TOTAL_CENTS=100000` ($1 000) es provisional: un producto de más de $1 000 no se podría vender en la demo. |
+| 7 | Endpoints extra | No existían | `PUT /:id` y `DELETE /:id` (desactiva) | Aprobar o retirar; están fuera del MVP mínimo. |
+| 8 | Reactivar con POST | `409 PRODUCT_BARCODE_EXISTS` si existe | Si el producto está desactivado, 201 y lo reactiva con los datos nuevos | Aprobar el comportamiento. |
+| 9 | Identificador de venta | `productId` en `POST /api/sales` | El producto expone `id` | Compatible: `productId` = `id`. |
+
+**Riesgos de seguridad del módulo de productos (reportados, sin corregir; módulo de Martín):**
+1. `POST`, `PUT` y `DELETE` no tienen autenticación: cualquiera que alcance el backend puede crear, editar o desactivar productos (incluido cambiar precios). CORS no sustituye la autenticación.
+2. El límite de 60/min usa `req.ip` y `backend/index.js` **no** configura `trust proxy`. Detrás de Render, todos los clientes compartirían la IP del proxy: un solo cliente puede agotar el límite de todos (denegación del servicio de escritura), o el límite no distingue a nadie.
+3. Los 500 de base de datos devuelven `detail: error.message` de Supabase al cliente (filtra nombres de tablas, restricciones y mensajes internos).
+4. El mapa en memoria del límite nunca elimina entradas viejas (crecimiento sin límite con IPs distintas).
+5. Un producto puede cambiar de precio entre el escaneo y la venta. Es seguro para el cobro: `create_sale` toma el precio vigente en el servidor y lo congela en `sale_items`.
 
 ### 2.3 `POST /api/sales`
 
@@ -383,15 +427,15 @@ Responder 400 `WEBHOOK_SIGNATURE_INVALID`. **PROVISIONAL**: confirmar con pey si
 | `PEY_WEBHOOK_SECRET` | Sí (para webhooks) | Secreto de verificación de firma. Solo en backend. |
 | `PEY_BANK_ACCOUNT_ID` | No | Cuenta bancaria CoDi opcional. |
 | `PAYMENT_EXPIRATION_SECONDS` | No | Vencimiento del QR. Por defecto **900**. Mínimo **360**. No se acepta 0. |
-| `MAX_SALE_TOTAL_CENTS` | No | Límite de total por venta, en centavos. |
-| `SUPABASE_URL` | Sí | URL del proyecto Supabase. Solo backend. **Pendiente de acordar con Martín.** |
+| `MAX_SALE_TOTAL_CENTS` | Sí (para vender) | Límite de total por venta, en centavos. **PROVISIONAL: 100000 ($1 000).** La función SQL `create_sale` lo exige; `env.js` aún lo trata como opcional y debe pasarlo siempre. |
+| `SUPABASE_URL` | Sí | URL del proyecto Supabase. Solo backend. Usado por `backend/supabase.js` (Martín); compartido con ventas y pagos. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Sí | Clave de servicio. Solo backend, nunca en frontend ni en commits. |
 
 ---
 
 ## 8. Pendientes de integración
 
-- **Martín:** esquema de productos, endpoints de productos, migraciones. Ver `docs/database-agreements.md`.
+- **Martín:** revisar `database/002_sales_payments.sql` (no modifica sus permisos sobre `products`), aprobar las diferencias de §2.2c y corregir los riesgos de seguridad listados allí. Ver `docs/database-agreements.md`.
 - **Verónica:** mostrar `paymentStatus` (incluido `pending_confirmation`), `qrImage`/`qrString`, sondeo cada 3 segundos, no reintentar automáticamente tras 503, formato de recibo.
 - **Ulisses:** implementar ventas, pagos, webhooks y conciliación tras aprobar el esquema y verificar la firma oficial.
 - **Todos:** decidir la protección `RATE_LIMITED` (PENDIENTE) y la política de CORS para la demo.
