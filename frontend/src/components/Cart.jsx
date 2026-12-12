@@ -1,15 +1,15 @@
-import { Check, ChevronDown, Loader2, Minus, Plus, QrCode, ShoppingBag, Trash2 } from 'lucide-react'
-import { cartCount, cartTotalCents, formatCents } from '../utils/format'
+import { AlertTriangle, ChevronDown, Loader2, Minus, Plus, QrCode, RefreshCw, ShoppingBag, Trash2 } from 'lucide-react'
+import { cartTotalCents, formatCents } from '../utils/format'
 
-function QtyButton({ onClick, disabled, label, danger = false, children }) {
+function RoundButton({ onClick, disabled, label, danger = false, children }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
-      className={`relative grid h-7 w-7 place-items-center rounded-full border border-slate-200 bg-surface text-muted transition after:absolute after:-inset-1.5 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 ${
-        danger ? 'hover:border-rose-300 hover:text-rose-600' : 'hover:border-brand hover:text-brand'
+      className={`grid h-8 w-8 place-items-center rounded-full bg-white/[0.08] text-white transition-all duration-200 active:scale-90 disabled:cursor-not-allowed disabled:opacity-40 ${
+        danger ? 'hover:bg-danger/20 hover:text-danger' : 'hover:bg-white/[0.16]'
       }`}
     >
       {children}
@@ -20,36 +20,39 @@ function QtyButton({ onClick, disabled, label, danger = false, children }) {
 function CartItem({ item, onIncrement, onDecrement, onRemove, locked }) {
   const last = item.quantity <= 1
   return (
-    <li className="flex items-center gap-3 rounded-xl border border-line-subtle bg-subtle px-3 py-2.5 animate-fade-in">
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-ink">{item.name}</p>
-        <p className="mt-0.5 text-xs text-muted num">{formatCents(item.priceCents)} c/u</p>
+    <li className="rounded-2xl bg-card p-4 animate-item-in">
+      <div className="flex items-start justify-between gap-3">
+        <p className="min-w-0 text-[15px] font-semibold leading-snug text-white">{item.name}</p>
+        <p className="num shrink-0 text-[15px] font-bold text-price">{formatCents(item.priceCents * item.quantity)}</p>
       </div>
-
-      <div className="flex shrink-0 items-center gap-2">
-        <QtyButton
-          onClick={last ? onRemove : onDecrement}
-          disabled={locked}
-          danger={last}
-          label={last ? `Quitar ${item.name}` : `Restar una unidad de ${item.name}`}
-        >
-          {last ? <Trash2 className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}
-        </QtyButton>
-        <span className="w-6 text-center text-sm font-semibold text-ink num" aria-live="polite">
-          {item.quantity}
-        </span>
-        <QtyButton onClick={onIncrement} disabled={locked} label={`Sumar una unidad de ${item.name}`}>
-          <Plus className="h-3.5 w-3.5" />
-        </QtyButton>
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-full bg-white/[0.04] p-1">
+          <RoundButton
+            onClick={last ? onRemove : onDecrement}
+            disabled={locked}
+            danger={last}
+            label={last ? `Quitar ${item.name}` : `Restar una unidad de ${item.name}`}
+          >
+            {last ? <Trash2 className="h-4 w-4" /> : <Minus className="h-4 w-4" />}
+          </RoundButton>
+          <span key={item.quantity} className="num w-8 text-center text-base font-bold text-white animate-pop" aria-live="polite">
+            {item.quantity}
+          </span>
+          <RoundButton onClick={onIncrement} disabled={locked} label={`Sumar una unidad de ${item.name}`}>
+            <Plus className="h-4 w-4" />
+          </RoundButton>
+        </div>
+        <p className="num text-sm text-subtle">{formatCents(item.priceCents)} c/u</p>
       </div>
-
-      <p className="w-[4.75rem] shrink-0 text-right text-sm font-bold text-ink num">
-        {formatCents(item.priceCents * item.quantity)}
-      </p>
     </li>
   )
 }
 
+/**
+ * Ticket de compra y cobro CoDi (390px en escritorio; hoja inferior en móvil).
+ * `checkoutIssue`: { message, uncertain } — si `uncertain`, el cobro quedó con resultado incierto
+ * (409 PAYMENT_PENDING_RECONCILIATION / PAYMENT_IN_PROGRESS o 503) y se ofrecen las dos salidas.
+ */
 export default function Cart({
   items,
   orderNumber = 1,
@@ -60,30 +63,24 @@ export default function Cart({
   onRemove,
   onClear,
   onCheckout,
+  onVerifyPayment,
+  onRestartSale,
   onCollapse,
   checkoutLoading = false,
-  checkoutError = '',
+  checkoutIssue = null,
 }) {
   const total = cartTotalCents(items)
-  const count = cartCount(items)
   const isEmpty = items.length === 0
-  const orderLabel = `#${String(orderNumber).padStart(3, '0')}`
+  const blocked = !!checkoutIssue?.uncertain
 
   return (
-    <section
-      id="ticket"
-      aria-labelledby="ticket-title"
-      className="flex h-full flex-col overflow-hidden rounded-t-2xl border border-line bg-surface shadow-card lg:rounded-2xl"
-    >
-      {/* Zona A · Cabecera de orden */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line-subtle px-4 sm:px-5">
-        <div className="flex items-center gap-2.5">
-          <h2 id="ticket-title" className="text-base font-bold text-ink">
-            Orden <span className="num">{orderLabel}</span>
+    <section id="ticket" aria-labelledby="ticket-title" className="flex h-full flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-3 px-5 pt-5 lg:px-6 lg:pt-6">
+        <div>
+          <h2 id="ticket-title" className="text-xl font-bold text-white">
+            Ticket de Compra
           </h2>
-          <span className="rounded-full bg-mint px-2 py-0.5 text-xs font-semibold text-mint-ink num">
-            {count} {count === 1 ? 'pieza' : 'piezas'}
-          </span>
+          <p className="num mt-0.5 text-sm text-subtle">Orden #{String(orderNumber).padStart(3, '0')}</p>
         </div>
         <div className="flex items-center gap-1">
           {!isEmpty && (
@@ -91,9 +88,9 @@ export default function Cart({
               type="button"
               onClick={onClear}
               disabled={checkoutLoading}
-              className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+              className="h-9 rounded-full px-3 text-sm font-semibold text-muted transition-colors hover:bg-danger/15 hover:text-danger disabled:opacity-40"
             >
-              <Trash2 className="h-3.5 w-3.5" /> Limpiar
+              Vaciar
             </button>
           )}
           {onCollapse && (
@@ -101,52 +98,47 @@ export default function Cart({
               type="button"
               onClick={onCollapse}
               aria-label="Ocultar ticket"
-              className="grid h-8 w-8 place-items-center rounded-lg text-muted transition hover:bg-canvas lg:hidden"
+              className="grid h-9 w-9 place-items-center rounded-full bg-white/[0.06] text-muted transition-colors hover:text-white lg:hidden"
             >
               <ChevronDown className="h-5 w-5" />
             </button>
           )}
         </div>
-      </header>
-
-      {/* Zona B · Cliente */}
-      <div className="shrink-0 px-4 pt-4 sm:px-5">
-        <label className="block rounded-xl border border-line-subtle bg-subtle px-3.5 py-2.5 transition focus-within:border-brand/40 focus-within:bg-surface focus-within:ring-4 focus-within:ring-brand/10">
-          <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Cliente (opcional)
-          </span>
-          <input
-            type="text"
-            value={customerName}
-            onChange={(e) => onCustomerNameChange(e.target.value)}
-            placeholder="Nombre del cliente"
-            maxLength={80}
-            autoComplete="off"
-            disabled={checkoutLoading}
-            className="mt-0.5 w-full bg-transparent text-sm font-medium text-ink placeholder:font-normal placeholder:text-faint focus:outline-none"
-          />
-        </label>
       </div>
 
-      {/* Zona C · Artículos */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 sm:px-5">
+      <div className="shrink-0 px-5 pt-4 lg:px-6">
+        <label className="sr-only" htmlFor="customer-name">
+          Nombre del cliente (opcional)
+        </label>
+        <input
+          id="customer-name"
+          type="text"
+          value={customerName}
+          onChange={(e) => onCustomerNameChange(e.target.value)}
+          placeholder="Nombre del cliente (opcional)"
+          maxLength={80}
+          autoComplete="off"
+          disabled={checkoutLoading}
+          className="h-11 w-full rounded-2xl bg-card px-4 text-[15px] text-white transition-colors duration-200 placeholder:text-subtle hover:bg-card-hover focus:bg-card-hover focus:outline-none focus-visible:outline-2 focus-visible:outline-primary"
+        />
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 lg:px-6">
         {isEmpty ? (
-          <div className="flex h-full min-h-40 flex-col items-center justify-center gap-3 text-center">
-            <div className="grid h-14 w-14 place-items-center rounded-full bg-canvas text-faint">
-              <ShoppingBag className="h-6 w-6" strokeWidth={1.75} />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-ink">Sin artículos</p>
-              <p className="mt-0.5 text-xs text-muted">Escanea o elige un producto para empezar.</p>
-            </div>
+          <div className="flex h-full min-h-40 flex-col items-center justify-center text-center">
+            <span className="grid h-14 w-14 place-items-center rounded-full bg-white/[0.06] text-subtle">
+              <ShoppingBag className="h-7 w-7" aria-hidden="true" />
+            </span>
+            <p className="mt-4 text-base font-semibold text-white">Aún no hay productos</p>
+            <p className="mt-1 text-sm text-muted">Escanea o toca un producto para agregarlo.</p>
           </div>
         ) : (
-          <ul className="space-y-2">
+          <ul className="space-y-3">
             {items.map((item) => (
               <CartItem
                 key={item.id}
                 item={item}
-                locked={checkoutLoading}
+                locked={checkoutLoading || blocked}
                 onIncrement={() => onIncrement(item.id)}
                 onDecrement={() => onDecrement(item.id)}
                 onRemove={() => onRemove(item.id)}
@@ -156,64 +148,68 @@ export default function Cart({
         )}
       </div>
 
-      {/* Zona D · Resumen y cobro */}
-      <footer className="shrink-0 space-y-3.5 border-t border-line-subtle px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-5">
-        <dl className="space-y-1.5 text-sm">
-          <div className="flex justify-between text-muted">
-            <dt>Artículos</dt>
-            <dd className="num">{count}</dd>
+      <div className="shrink-0 border-t border-white/[0.06] px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 lg:px-6 lg:pb-6">
+        <dl className="space-y-2">
+          <div className="flex items-center justify-between text-[15px]">
+            <dt className="text-muted">Subtotal</dt>
+            <dd className="num font-medium text-white">{formatCents(total)}</dd>
           </div>
-          <div className="flex justify-between text-muted">
-            <dt>Subtotal</dt>
-            <dd className="num">{formatCents(total)}</dd>
+          <div className="flex items-center justify-between text-sm">
+            <dt className="text-subtle">IVA incluido</dt>
+            <dd className="text-subtle">Sí</dd>
           </div>
-          <div className="flex items-baseline justify-between pt-1.5">
-            <dt className="text-sm font-semibold text-ink">
-              Total a pagar <span className="ml-1 text-[11px] font-normal text-faint">IVA incluido</span>
-            </dt>
-            <dd className="text-2xl font-bold tracking-tight text-slate-900 num">{formatCents(total)}</dd>
+          <div className="flex items-center justify-between pt-1">
+            <dt className="text-lg font-semibold text-white">Total</dt>
+            <dd className="num text-2xl font-bold text-white" aria-live="polite">
+              {formatCents(total)}
+            </dd>
           </div>
         </dl>
 
-        <div
-          className="flex items-center gap-3 rounded-xl border-2 border-brand bg-mint/50 px-3 py-2.5"
-          aria-label="Método de pago seleccionado"
-        >
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-surface text-brand shadow-card">
-            <QrCode className="h-4 w-4" />
-          </span>
-          <span className="min-w-0 flex-1 text-sm font-semibold leading-tight text-ink">
-            Pago digital CoDi
-            <span className="block text-xs font-normal text-muted">SPEI / Banco</span>
-          </span>
-          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-brand text-white">
-            <Check className="h-3 w-3" strokeWidth={3} />
-          </span>
-        </div>
+        <p className="mt-3 flex items-center gap-2 text-sm font-medium text-success">
+          <QrCode className="h-4 w-4" aria-hidden="true" /> Pago digital con CoDi
+        </p>
 
-        {checkoutError && (
-          <p role="alert" className="rounded-xl border border-rose-100 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-            {checkoutError}
-          </p>
+        {checkoutIssue && (
+          <div
+            role="alert"
+            className={`mt-3 rounded-2xl p-3.5 text-sm animate-fade-in ${blocked ? 'bg-cat-grocery/10 text-cat-grocery' : 'bg-danger/10 text-danger'}`}
+          >
+            <p className="flex gap-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{checkoutIssue.message}</span>
+            </p>
+            {blocked && (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button type="button" onClick={onVerifyPayment} disabled={checkoutLoading} className="btn-soft h-10">
+                  {checkoutLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                  Verificar estado
+                </button>
+                <button type="button" onClick={onRestartSale} disabled={checkoutLoading} className="btn-soft h-10">
+                  Nueva venta
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         <button
           type="button"
           onClick={onCheckout}
-          disabled={isEmpty || checkoutLoading}
-          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-brand text-base font-semibold text-white shadow-sm transition hover:bg-brand-hover active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-line disabled:text-faint disabled:shadow-none"
+          disabled={isEmpty || checkoutLoading || blocked}
+          className="btn-primary mt-4 h-13 w-full"
         >
-          {checkoutLoading ? (
+          {checkoutLoading && !blocked ? (
             <>
               <Loader2 className="h-5 w-5 animate-spin" /> Generando cobro…
             </>
           ) : (
             <>
-              Cobrar con CoDi <span aria-hidden="true">·</span> <span className="num">{formatCents(total)}</span>
+              Cobrar con CoDi · <span className="num">{formatCents(total)}</span>
             </>
           )}
         </button>
-      </footer>
+      </div>
     </section>
   )
 }

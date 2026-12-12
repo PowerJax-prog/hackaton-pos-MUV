@@ -1,8 +1,10 @@
 const mxn = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' })
 
 // Dinero: todo el estado usa enteros en centavos (contrato §1). Solo se convierte a pesos al mostrar.
-export const centsToPesos = (cents) => (Number(cents) || 0) / 100
-export const formatCents = (cents) => mxn.format(centsToPesos(cents))
+// Se valida que sea un entero antes de formatear; un valor inválido se muestra como "—" (nunca como $0.00).
+export const isCents = (value) => Number.isInteger(value)
+export const centsToPesos = (cents) => Number(cents) / 100
+export const formatCents = (cents) => (isCents(cents) ? mxn.format(cents / 100) : '—')
 
 /** "18.50" | 18.5 → 1850. Devuelve null si el formato no es válido. */
 export function pesosToCents(value) {

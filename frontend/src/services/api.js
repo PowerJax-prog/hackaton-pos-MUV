@@ -95,8 +95,15 @@ export function normalizeProduct(raw) {
   }
 }
 
+/** Cantidad por línea: entero de 1 a 99 (contrato §2.3). */
+function quantityOf(value) {
+  const n = Number(value)
+  if (!Number.isInteger(n) || n < 1 || n > 99) throw new ApiError('Respuesta inválida del servidor: quantity.')
+  return n
+}
+
 function normalizeSaleItem(raw) {
-  const quantity = Number(raw.quantity)
+  const quantity = quantityOf(raw.quantity)
   const unitPriceCents = cents(raw.unitPriceCents, 'unitPriceCents')
   return {
     productId: raw.productId,
@@ -124,10 +131,15 @@ export function normalizeSale(raw) {
   }
 }
 
-function toImageSrc(value) {
+/**
+ * qrImage → src de <img>. Acepta data URI, base64 sin prefijo (PNG de pey) o URL http(s).
+ * Si no es válido devuelve null y el modal dibuja el QR desde qrString en el cliente.
+ */
+export function toImageSrc(value) {
   if (typeof value !== 'string' || !value.trim()) return null
   const s = value.trim()
   if (s.startsWith('data:image/')) return s
+  if (/^https?:\/\/\S+$/i.test(s)) return s
   // Base64 sin prefijo data:
   if (/^[A-Za-z0-9+/=\s]{100,}$/.test(s)) return `data:image/png;base64,${s.replace(/\s/g, '')}`
   return null
@@ -144,10 +156,17 @@ export function normalizePayment(raw) {
     codiQrId: p.codiQrId ?? null,
     amountCents: cents(p.amountCents, 'amountCents'),
     qrSrc: toImageSrc(p.qrImage),
-    qrString: p.qrString ?? null,
+    qrString: typeof p.qrString === 'string' && p.qrString.trim() ? p.qrString.trim() : null,
     expiresAt: p.expiresAt ?? null,
   }
 }
+
+/**
+ * Errores con resultado incierto al generar el QR (§2.4 reglas 3 y 6): no se reintenta en automático;
+ * la caja consulta GET /sales/:id ("Verificar estado") o descarta la venta y crea otra.
+ */
+export const UNCERTAIN_PAYMENT_CODES = ['PAYMENT_PENDING_RECONCILIATION', 'PAYMENT_IN_PROGRESS', 'PAYMENT_PROVIDER_UNAVAILABLE']
+export const isUncertainPaymentError = (err) => UNCERTAIN_PAYMENT_CODES.includes(err?.code)
 
 export const isPaid = (sale) => sale?.status === 'paid'
 export const isExpired = (sale) => sale?.status === 'expired'

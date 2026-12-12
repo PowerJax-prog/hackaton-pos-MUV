@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertCircle, CheckCircle2, ChevronUp } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ShoppingBag } from 'lucide-react'
 import AppHeader from './components/AppHeader'
 import Cart from './components/Cart'
 import ManualCodeEntry from './components/ManualCodeEntry'
@@ -7,21 +7,27 @@ import PaymentQRModal from './components/PaymentQRModal'
 import QuickCatalog from './components/QuickCatalog'
 import ReceiptModal from './components/ReceiptModal'
 import ScannerCard from './components/ScannerCard'
+import useApiHealth from './hooks/useApiHealth'
 import {
   createSale,
   getProductByBarcode,
   getSale,
   isExpired,
+  isUncertainPaymentError,
   isPaid,
   normalizeProduct,
   requestCodiPayment,
 } from './services/api'
+import { ALL_CATEGORIES } from './utils/categories'
 import { DEMO_CATALOG } from './utils/demoCatalog'
 import { cartCount, cartTotalCents, formatCents, normalizeText } from './utils/format'
 
 const MAX_RECENT = 6
 const MAX_QUANTITY = 99 // contrato §2.3: quantity de 1 a 99 por línea
 const DESKTOP_QUERY = '(min-width: 1024px)'
+// 409 PAYMENT_PENDING_RECONCILIATION / PAYMENT_IN_PROGRESS o 503: no se reintenta en automático (§2.4, regla 6).
+const UNCERTAIN_MESSAGE =
+  'El banco aún no confirma si se generó el QR. Para evitar un cobro duplicado no se creará otro: verifica el estado en unos segundos o crea una venta nueva.'
 
 function useIsDesktop() {
   const [match, setMatch] = useState(() => window.matchMedia(DESKTOP_QUERY).matches)
@@ -38,18 +44,14 @@ function Toast({ toast }) {
   if (!toast) return null
   const ok = toast.type === 'success'
   return (
-    <div
-      className="pointer-events-none fixed inset-x-0 top-32 z-40 flex justify-center px-4 md:top-20"
-      role="status"
-      aria-live="polite"
-    >
+    <div className="pointer-events-none fixed inset-x-0 top-5 z-[60] flex justify-center px-4" role="status" aria-live="polite">
       <div
         key={toast.id}
-        className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium shadow-lg animate-toast-in ${
-          ok ? 'bg-ink text-white' : 'bg-rose-600 text-white'
+        className={`flex items-center gap-2.5 rounded-2xl bg-card px-4 py-3 text-sm font-semibold shadow-2xl ring-1 ring-white/10 animate-sheet-in ${
+          ok ? 'text-white' : 'text-danger'
         }`}
       >
-        {ok ? <CheckCircle2 className="h-4 w-4 text-brand" /> : <AlertCircle className="h-4 w-4" />}
+        {ok ? <CheckCircle2 className="h-5 w-5 text-success" /> : <AlertCircle className="h-5 w-5" />}
         {toast.message}
       </div>
     </div>
@@ -63,13 +65,15 @@ export default function App() {
   const [lookupLoading, setLookupLoading] = useState(false)
   const [toast, setToast] = useState(null)
   const [query, setQuery] = useState('')
+  const [category, setCategory] = useState(ALL_CATEGORIES)
   const [recent, setRecent] = useState([]) // productos reales vistos en la sesión (acceso rápido en producción)
   const [orderNumber, setOrderNumber] = useState(1)
   const [ticketOpen, setTicketOpen] = useState(false) // hoja del ticket en móvil
   const isDesktop = useIsDesktop()
+  const health = useApiHealth() // GET /api/health real, compartido por sidebar y header
 
   const [checkoutLoading, setCheckoutLoading] = useState(false)
-  const [checkoutError, setCheckoutError] = useState('')
+  const [checkoutIssue, setCheckoutIssue] = useState(null) // { message, uncertain }
   // Venta + QR vigentes para el carrito actual; se reutilizan si se cierra y reabre el cobro
   // para no crear ventas ni cobros duplicados.
   const [pending, setPending] = useState(null) // { sale, payment }
@@ -90,7 +94,7 @@ export default function App() {
   const mutateCart = useCallback((updater) => {
     setItems(updater)
     setPending(null)
-    setCheckoutError('')
+    setCheckoutIssue(null)
   }, [])
 
   const addProduct = useCallback(
@@ -203,31 +207,64 @@ export default function App() {
       return
     }
     setCheckoutLoading(true)
-    setCheckoutError('')
+    setCheckoutIssue(null)
+    let sale = pending?.sale ?? null
     try {
-      let sale = pending?.sale ?? null
       if (sale) {
-        // Reintento manual tras un fallo al generar el QR: primero se consulta la venta (contrato §2.4, regla 6).
+        // Reintento manual / "Verificar estado": primero se consulta la venta (contrato §2.4, regla 6).
         sale = await getSale(sale.id)
         if (isPaid(sale)) {
-          setReceipt(buildReceipt(sale, null))
+          setReceipt(buildReceipt(sale, pending?.payment ?? null))
           return
         }
-        if (isExpired(sale)) sale = null // venta vencida: se crea una nueva
+        if (isExpired(sale)) {
+          sale = null // venta vencida: se crea una nueva
+        } else if (sale.paymentStatus === 'pending_confirmation') {
+          // Intento incierto sin conciliar: otro POST solo devolvería 409.
+          setCheckoutIssue({ uncertain: true, message: UNCERTAIN_MESSAGE })
+          return
+        }
       }
       if (!sale) {
         sale = await createSale(items)
         setPending({ sale, payment: null })
       }
+      // 201 crea el QR; 200 devuelve el vigente. `reference` queda en memoria para el recibo.
       const payment = await requestCodiPayment(sale.id)
       setPending({ sale, payment })
       setShowPayment(true)
     } catch (err) {
-      if (err?.code === 'SALE_EXPIRED') setPending(null)
-      setCheckoutError(err.message || 'No se pudo generar el cobro. Intenta de nuevo.')
+      if (err?.code === 'SALE_EXPIRED') {
+        setPending(null)
+        setCheckoutIssue({ uncertain: false, message: err.message })
+      } else if (err?.code === 'SALE_NOT_PENDING' && sale) {
+        // La venta ya está pagada: se muestra el recibo con los datos del servidor.
+        try {
+          const paid = await getSale(sale.id)
+          if (isPaid(paid)) {
+            setReceipt(buildReceipt(paid, pending?.payment ?? null))
+            return
+          }
+        } catch {
+          // Se informa el error original abajo.
+        }
+        setCheckoutIssue({ uncertain: false, message: err.message })
+      } else if (isUncertainPaymentError(err)) {
+        setCheckoutIssue({ uncertain: true, message: UNCERTAIN_MESSAGE })
+      } else {
+        setCheckoutIssue({ uncertain: false, message: err.message || 'No se pudo generar el cobro. Intenta de nuevo.' })
+      }
     } finally {
       setCheckoutLoading(false)
     }
+  }
+
+  // Salida si el cobro queda bloqueado: se descarta la venta incierta (su QR nunca se mostró al cliente,
+  // así que no puede pagarse) y el siguiente cobro crea una venta nueva con los mismos productos.
+  const handleRestartSale = () => {
+    setPending(null)
+    setCheckoutIssue(null)
+    notify('Listo: el siguiente cobro creará una venta nueva')
   }
 
   const handlePaid = useCallback(
@@ -243,7 +280,7 @@ export default function App() {
     setPending(null)
     setItems([])
     setCustomerName('')
-    setCheckoutError('')
+    setCheckoutIssue(null)
     setTicketOpen(false)
     setOrderNumber((n) => n + 1)
   }
@@ -251,72 +288,74 @@ export default function App() {
   const count = cartCount(items)
   const totalCents = cartTotalCents(items)
 
-  const search = (
-    <ManualCodeEntry value={query} onChange={setQuery} onSubmit={handleSearchSubmit} loading={lookupLoading} />
-  )
-
   return (
-    <div className="min-h-dvh bg-canvas">
-      <AppHeader search={search} />
+    <div id="top" className="h-dvh overflow-hidden bg-bg lg:flex">
       <Toast toast={toast} />
 
-      <main className="mx-auto grid max-w-[1600px] gap-4 px-4 pb-28 pt-4 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-5 lg:px-6 lg:py-3">
-        {/* Columna izquierda · área operativa */}
-        <div className="min-w-0 space-y-4 lg:space-y-5">
-          <ScannerCard onProductScanned={handleProductScanned} onUnknownCode={handleUnknownCode} />
-          <QuickCatalog products={catalog} cartQty={cartQty} query={query} onAdd={addProduct} />
+      {/* Izquierda: área de venta */}
+      <main className="h-full min-w-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-5xl space-y-5 p-4 pb-32 sm:p-6 sm:pb-32 lg:p-8">
+          <AppHeader
+            health={health}
+            search={<ManualCodeEntry value={query} onChange={setQuery} onSubmit={handleSearchSubmit} loading={lookupLoading} />}
+          />
+          <ScannerCard
+            onProductScanned={handleProductScanned}
+            onUnknownCode={handleUnknownCode}
+            category={category}
+            onCategoryChange={setCategory}
+          />
+          <QuickCatalog products={catalog} cartQty={cartQty} query={query} category={category} onAdd={addProduct} />
         </div>
-
-        {/* Columna derecha · ticket (panel fijo en escritorio, hoja inferior en móvil) */}
-        {ticketOpen && (
-          <div
-            className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[2px] animate-fade-in lg:hidden"
-            onClick={() => setTicketOpen(false)}
-            aria-hidden="true"
-          />
-        )}
-        <aside
-          className={`fixed inset-x-0 bottom-0 z-50 h-[88dvh] transition-transform duration-300 ease-out lg:sticky lg:top-[4.75rem] lg:z-auto lg:h-[calc(100dvh-5.5rem)] lg:translate-y-0 lg:transition-none ${
-            ticketOpen ? 'translate-y-0' : 'translate-y-full'
-          }`}
-          aria-label="Ticket de la orden"
-          inert={!ticketOpen && !isDesktop}
-        >
-          <Cart
-            items={items}
-            orderNumber={orderNumber}
-            customerName={customerName}
-            onCustomerNameChange={setCustomerName}
-            onIncrement={increment}
-            onDecrement={decrement}
-            onRemove={remove}
-            onClear={clearCart}
-            onCheckout={handleCheckout}
-            onCollapse={() => setTicketOpen(false)}
-            checkoutLoading={checkoutLoading}
-            checkoutError={checkoutError}
-          />
-        </aside>
       </main>
 
-      {/* Barra inferior móvil: abre la hoja del ticket sin tapar el escáner */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-float lg:hidden">
-        <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
-          <div>
-            <p className="text-xs text-muted num">
-              Orden #{String(orderNumber).padStart(3, '0')} · {count} {count === 1 ? 'pieza' : 'piezas'}
+      {/* Barra inferior fija en móvil: abre el ticket */}
+      <div className="fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:hidden" inert={ticketOpen}>
+        <div className="mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl bg-card px-4 py-3 shadow-2xl ring-1 ring-white/10">
+          <div className="min-w-0">
+            <p className="num truncate text-sm text-muted">
+              {count} {count === 1 ? 'producto' : 'productos'}
             </p>
-            <p className="text-xl font-bold text-ink num">{formatCents(totalCents)}</p>
+            <p className="num text-xl font-bold text-white">{formatCents(totalCents)}</p>
           </div>
-          <button
-            type="button"
-            onClick={() => setTicketOpen(true)}
-            className="flex h-12 items-center gap-2 rounded-xl bg-brand px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-hover active:scale-[0.98]"
-          >
-            {count > 0 ? 'Ver ticket y cobrar' : 'Ver ticket'} <ChevronUp className="h-4 w-4" />
+          <button type="button" onClick={() => setTicketOpen(true)} className="btn-primary h-12 shrink-0">
+            <ShoppingBag className="h-5 w-5" /> {count > 0 ? 'Ver ticket y cobrar' : 'Ver ticket'}
           </button>
         </div>
       </div>
+
+      {/* Derecha: ticket / checkout (hoja inferior en móvil) */}
+      {ticketOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-[#0e0d18]/70 backdrop-blur-sm animate-fade-in lg:hidden"
+          onClick={() => setTicketOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`fixed inset-x-0 bottom-0 z-50 h-[90dvh] rounded-t-3xl bg-ticket shadow-2xl transition-transform duration-300 ease-out lg:static lg:z-auto lg:h-dvh lg:w-[390px] lg:shrink-0 lg:translate-y-0 lg:rounded-none lg:border-l lg:border-white/[0.06] lg:shadow-none lg:transition-none ${
+          ticketOpen ? 'translate-y-0' : 'translate-y-full'
+        }`}
+        aria-label="Ticket de compra"
+        inert={!ticketOpen && !isDesktop}
+      >
+        <Cart
+          items={items}
+          orderNumber={orderNumber}
+          customerName={customerName}
+          onCustomerNameChange={setCustomerName}
+          onIncrement={increment}
+          onDecrement={decrement}
+          onRemove={remove}
+          onClear={clearCart}
+          onCheckout={handleCheckout}
+          onVerifyPayment={handleCheckout}
+          onRestartSale={handleRestartSale}
+          onCollapse={() => setTicketOpen(false)}
+          checkoutLoading={checkoutLoading}
+          checkoutIssue={checkoutIssue}
+        />
+      </aside>
 
       <PaymentQRModal
         key={pending?.sale?.id ?? 'sin-venta'}

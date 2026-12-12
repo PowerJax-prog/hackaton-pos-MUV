@@ -1,10 +1,25 @@
-import { CornerDownLeft, Loader2, ScanBarcode, X } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { Loader2, Search, X } from 'lucide-react'
 
 /**
- * Omnibox del header: busca en el acceso rápido por nombre o captura un código de barras.
- * Controlado desde App para que la versión móvil y la de escritorio compartan valor.
+ * Barra de búsqueda: filtra los productos por nombre o consulta un código de barras con Enter.
+ * Ctrl/⌘ + K o F2 enfocan el campo (útil con lector USB). Controlado desde App.
  */
-export default function ManualCodeEntry({ value, onChange, onSubmit, loading, className = '' }) {
+export default function ManualCodeEntry({ value, onChange, onSubmit, loading }) {
+  const inputRef = useRef(null)
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'F2' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
+        e.preventDefault()
+        inputRef.current?.focus()
+        inputRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const submit = (e) => {
     e.preventDefault()
     const text = value.trim()
@@ -13,45 +28,35 @@ export default function ManualCodeEntry({ value, onChange, onSubmit, loading, cl
   }
 
   return (
-    <form onSubmit={submit} role="search" className={`relative w-full ${className}`}>
-      <ScanBarcode
-        className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-faint"
-        aria-hidden="true"
-      />
+    <form onSubmit={submit} role="search" className="relative">
+      <Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-subtle" aria-hidden="true" />
       <input
+        ref={inputRef}
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        placeholder="Buscar o escribir código de barras..."
+        placeholder="Buscar producto o escribir código de barras..."
         aria-label="Buscar producto o escribir código de barras"
         autoComplete="off"
+        spellCheck={false}
         enterKeyHint="search"
-        className="h-10 w-full rounded-xl border border-transparent bg-canvas pl-11 pr-28 text-sm text-ink placeholder:text-faint transition focus:border-brand/40 focus:bg-surface focus:outline-none focus:ring-4 focus:ring-brand/10"
+        className="h-12 w-full rounded-2xl bg-card pl-12 pr-12 text-base text-white shadow-card transition-colors duration-200 placeholder:text-subtle hover:bg-card-hover focus:bg-card-hover focus:outline-none focus-visible:outline-2 focus-visible:outline-primary"
       />
-      <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1">
-        {value && !loading && (
-          <button
-            type="button"
-            onClick={() => onChange('')}
-            aria-label="Limpiar búsqueda"
-            className="grid h-7 w-7 place-items-center rounded-lg text-faint transition hover:bg-line-subtle hover:text-muted"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+      <div className="absolute right-3 top-1/2 -translate-y-1/2">
+        {loading ? (
+          <Loader2 className="h-5 w-5 animate-spin text-price" aria-label="Buscando" />
+        ) : (
+          value && (
+            <button
+              type="button"
+              onClick={() => onChange('')}
+              aria-label="Limpiar búsqueda"
+              className="grid h-8 w-8 place-items-center rounded-full text-subtle transition-colors hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )
         )}
-        <button
-          type="submit"
-          disabled={!value.trim() || loading}
-          className="flex h-7 items-center gap-1 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-muted shadow-card transition hover:border-brand hover:text-brand disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-line disabled:hover:text-muted"
-        >
-          {loading ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-label="Buscando" />
-          ) : (
-            <>
-              Enter <CornerDownLeft className="h-3 w-3" aria-hidden="true" />
-            </>
-          )}
-        </button>
       </div>
     </form>
   )

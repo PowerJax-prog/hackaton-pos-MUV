@@ -1,53 +1,56 @@
-import { Camera } from 'lucide-react'
-
-const CORNERS = [
-  'left-4 top-4 rounded-tl-lg border-l-[3px] border-t-[3px]',
-  'right-4 top-4 rounded-tr-lg border-r-[3px] border-t-[3px]',
-  'bottom-4 left-4 rounded-bl-lg border-b-[3px] border-l-[3px]',
-  'bottom-4 right-4 rounded-br-lg border-b-[3px] border-r-[3px]',
-]
+import { ScanBarcode } from 'lucide-react'
+import { CATEGORY_TABS } from '../utils/categories'
 
 /**
- * Tarjeta del escáner de cámara (visor para el módulo de Martín, rama feature/productos-scanner).
- * Integración cuando su componente llegue a esta rama:
- *   import BarcodeScanner from './BarcodeScanner'
- *   const scanner = <BarcodeScanner onProduct={onProductScanned} onUnknown={onUnknownCode} />
- * - onProductScanned(producto): recibe el producto tal como lo devuelve GET /products/barcode/:barcode
- *   (App lo normaliza a { id, barcode, name, priceCents }). También acepta un código (string).
- * - onUnknownCode(barcode): código sin producto registrado.
+ * Tarjeta de cámara + filtros de categoría.
+ *
+ * ── INTEGRACIÓN DEL ESCÁNER DE MARTÍN (rama feature/productos-scanner) ─────────────────────────────
+ * 1. Importar arriba:   import BarcodeScanner from './BarcodeScanner'
+ * 2. Reemplazar `const scanner = null` (abajo) por:
+ *      const scanner = <BarcodeScanner onProduct={onProductScanned} onUnknown={onUnknownCode} />
+ * 3. Borrar las dos líneas `void onProductScanned` / `void onUnknownCode`.
+ * El escáner se monta en el visor (h-32) en lugar del texto de ayuda; no hay que tocar App.jsx.
+ * - onProductScanned(producto | código): acepta el producto de GET /products/barcode/:barcode
+ *   (con priceCents o price_cents; App lo normaliza) o solo el código como string (App lo consulta).
+ * - onUnknownCode(código): código sin producto registrado; App muestra el aviso.
+ * ─────────────────────────────────────────────────────────────────────────────────────────────────
  */
-export default function ScannerCard({ onProductScanned, onUnknownCode }) {
+export default function ScannerCard({ onProductScanned, onUnknownCode, category, onCategoryChange }) {
   const scanner = null
   void onProductScanned
   void onUnknownCode
-  return (
-    <section aria-labelledby="scanner-title" className="card p-4 sm:p-5">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 id="scanner-title" className="text-[15px] font-semibold text-ink">
-          Escáner de cámara
-        </h2>
-        <span className="flex items-center gap-1.5 rounded-full bg-mint px-2.5 py-1 text-xs font-medium text-mint-ink">
-          <span className="h-1.5 w-1.5 rounded-full bg-brand animate-soft-pulse" aria-hidden="true" />
-          Listo para leer
-        </span>
-      </div>
 
-      <div className="relative h-48 overflow-hidden rounded-xl bg-viewfinder sm:h-56">
+  return (
+    <section id="scanner" aria-label="Cámara y categorías" className="rounded-2xl bg-card p-4 shadow-card">
+      <div className="relative h-32 overflow-hidden rounded-xl bg-bg">
         {scanner ?? (
-          <div className="absolute inset-0 grid place-items-center">
-            <div className="flex flex-col items-center gap-2 text-center">
-              <Camera className="h-6 w-6 text-slate-500" strokeWidth={1.75} aria-hidden="true" />
-              <p className="text-sm text-slate-400">Apunta el código de barras al centro</p>
-            </div>
-            <span
-              className="pointer-events-none absolute inset-x-10 h-px bg-brand shadow-[0_0_12px_2px_rgba(0,168,107,0.55)] animate-scan-line"
-              aria-hidden="true"
-            />
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
+            <span className="grid h-11 w-11 place-items-center rounded-2xl bg-success/15 text-success">
+              <ScanBarcode className="h-6 w-6" aria-hidden="true" />
+            </span>
+            <p className="text-sm font-medium text-muted">Coloca el código de barras frente a la cámara</p>
           </div>
         )}
-        {CORNERS.map((pos) => (
-          <span key={pos} className={`viewfinder-corner ${pos}`} aria-hidden="true" />
-        ))}
+      </div>
+
+      <div className="mt-4 flex gap-2 overflow-x-auto pb-0.5" role="tablist" aria-label="Filtrar por categoría">
+        {CATEGORY_TABS.map((c) => {
+          const active = c === category
+          return (
+            <button
+              key={c}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onCategoryChange(c)}
+              className={`h-10 shrink-0 rounded-full px-5 text-sm font-semibold transition-all duration-200 active:scale-[0.96] ${
+                active ? 'bg-primary text-white shadow-lg shadow-blue-500/25' : 'bg-white/[0.06] text-muted hover:bg-white/[0.12] hover:text-white'
+              }`}
+            >
+              {c}
+            </button>
+          )
+        })}
       </div>
     </section>
   )

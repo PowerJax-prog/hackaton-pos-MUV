@@ -1,59 +1,29 @@
-import { useEffect, useState } from 'react'
-import { Store } from 'lucide-react'
-import { formatShortDate } from '../utils/format'
-
-function useOnlineStatus() {
-  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine))
-  useEffect(() => {
-    const up = () => setOnline(true)
-    const down = () => setOnline(false)
-    window.addEventListener('online', up)
-    window.addEventListener('offline', down)
-    return () => {
-      window.removeEventListener('online', up)
-      window.removeEventListener('offline', down)
-    }
-  }, [])
-  return online
+const STATUS = {
+  checking: { label: 'Conectando', dot: 'bg-white/50 animate-soft-pulse', text: 'text-muted' },
+  online: { label: 'En línea', dot: 'bg-success', text: 'text-success' },
+  offline: { label: 'Sin conexión', dot: 'bg-danger', text: 'text-danger' },
 }
 
-/** Header fijo de la terminal. `search` es el omnibox (se muestra en una segunda fila en móvil). */
-export default function AppHeader({ search }) {
-  const online = useOnlineStatus()
-  const today = formatShortDate()
-
+/**
+ * Encabezado del área de venta: título, estado real de la API (useApiHealth) y buscador.
+ * `health`: { status: 'checking' | 'online' | 'offline' }.
+ */
+export default function AppHeader({ health, search }) {
+  const s = STATUS[health?.status ?? 'checking']
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-surface">
-      <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-4 px-4 lg:px-6">
-        <div className="flex shrink-0 items-center gap-3">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-brand text-white">
-            <Store className="h-[18px] w-[18px]" strokeWidth={2.25} />
-          </div>
-          <div className="leading-tight">
-            <p className="text-[15px] font-bold tracking-tight text-ink">PuntoVenta</p>
-            <p className="text-xs text-muted">Terminal CoDi · Caja 01</p>
-          </div>
-        </div>
-
-        <div className="hidden flex-1 justify-center md:flex">
-          <div className="w-full max-w-md">{search}</div>
-        </div>
-
-        <div className="ml-auto flex shrink-0 items-center gap-3 md:ml-0">
-          <span
-            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
-              online ? 'bg-mint text-mint-ink' : 'bg-rose-50 text-rose-700'
-            }`}
-            role="status"
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${online ? 'bg-brand' : 'bg-rose-500'}`} aria-hidden="true" />
-            {online ? 'En línea' : 'Sin conexión'}
-          </span>
-          <span className="hidden text-sm font-medium text-muted num sm:inline">{today}</span>
-        </div>
+    <header className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-white">Nueva Venta</h1>
+        <span
+          className={`flex items-center gap-2 rounded-full bg-white/[0.06] px-3 py-1.5 text-sm font-medium ${s.text}`}
+          role="status"
+          aria-live="polite"
+        >
+          <span className={`h-2 w-2 rounded-full ${s.dot}`} aria-hidden="true" />
+          {s.label}
+        </span>
       </div>
-
-      <div className="px-4 pb-3 md:hidden">{search}</div>
+      {search}
     </header>
   )
 }
