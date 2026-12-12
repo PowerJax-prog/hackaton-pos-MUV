@@ -1,10 +1,82 @@
 # Acuerdos de base de datos (Supabase / PostgreSQL)
 
 Para: Martín (Supabase, productos, migraciones SQL). De: Ulisses (ventas y pagos).
-Versión: v0.2 — **propuesta para revisión de Martín.** No hay migraciones en el repositorio.
-Ninguna parte de este documento se ha ejecutado contra una base de datos: esta sesión no tiene una instancia de PostgreSQL. El SQL debe probarse según la sección 13 antes de aceptarse.
+Versión: v0.3 — **borrador de migración validado en PostgreSQL 18 local; NO ejecutado en Supabase.** Requiere aprobación del equipo.
 
-Martín escribe y ejecuta las migraciones en `database/migrations/`. Este documento define lo que el backend necesita.
+> **Prevalencia.** La migración `database/002_sales_payments.sql` y su runbook (`docs/migration-002-runbook.md`) prevalecen sobre cualquier detalle de este documento. Las secciones 3 a 12 conservan el diseño original v0.2 como contexto; las diferencias aplicadas están en la sección 0.
+
+---
+
+## 0. Decisiones aplicadas en v0.3 (prevalecen sobre las secciones siguientes)
+
+### 0.1 Base real de Supabase (resultados del diagnóstico)
+
+`products`, `sales` y `sale_items` existen y están vacías (0 filas). `payments` y `payment_events` no existen. `sales.folio` es `identity ALWAYS` (secuencia `public.sales_folio_seq`, máximo por defecto de `bigint`). La migración 002 modifica `sales` y `sale_items` con `ALTER TABLE` y crea las tablas faltantes; no usa `DROP TABLE`, `TRUNCATE` ni `CASCADE` destructivos y **no modifica la migración 001**.
+
+### 0.2 Decisiones
+
+| Tema | Decisión v0.3 | Estado |
+|---|---|---|
+| Borrado lógico de productos | `products.active` (no `deleted_at`). Tabla de Martín, sin cambios. | Aplicada |
+| Código de barras | 1 a 64 caracteres (no 8 a 14 dígitos). | Aplicada |
+| Importes | `bigint` en ventas, líneas, pagos y eventos. Límite técnico: 2^53−1 centavos (entero seguro de JavaScript). | Aplicada |
+| Límite de venta | `MAX_SALE_TOTAL_CENTS = 100000` ($1,000 MXN), **provisional**. `create_sale` lo **exige** (sin límite → `PX011`) y lo valida dentro de la transacción (`PX012`). El backend debe pasarlo siempre. | Provisional: verificar límites de pey |
+| `sales.payment_reference` | Se conserva temporalmente como copia informativa. La fuente de verdad es `payments.reference`. | Retirarla: pendiente |
+| JSON de las RPC | `snake_case` (entrada y salida, incluida la evidencia de conciliación). | Aplicada; contrato externo pendiente de Verónica |
+| Permisos de `products` | No se modifican. | Pendiente de coordinar con Martín |
+| Ubicación | `database/002_sales_payments.sql` (no `database/migrations/`). | Aplicada |
+| Folio y `numRef` | `folio` queda limitado a 9 999 999 con `ALTER COLUMN folio SET MAXVALUE`. `numRef` = folio sin ceros a la izquierda (≤ 7 dígitos). `reference` = `PAY-` + folio de 6 dígitos + `-` + n.º de intento. | Aplicada |
+
+### 0.3 Orden de bloqueo y concurrencia
+
+Orden global: **bloqueo asesor por `codi_qr_id` → ventas → pagos → eventos.**
+
+- `process_codi_webhook`, `finish_payment` y `resolve_uncertain_payment` toman `pg_advisory_xact_lock` sobre el `codi_qr_id` antes de cualquier otro bloqueo. Esto evita el caso en que un webhook llega mientras el QR se está vinculando y el evento quedaba `unmatched` para siempre.
+- `process_codi_webhook` ya no inserta el evento antes de bloquear la venta: primero bloquea la venta (si el QR ya está registrado) y luego inserta.
+- `finish_payment` y `resolve_uncertain_payment` reevalúan los eventos `unmatched` del QR con `reapply_unmatched_events` (función interna).
+
+### 0.4 Identificador de transacción de pey
+
+- `payment_events.provider_event_id` = `transactionId` del webhook. Es la clave primaria.
+- Mismo `transactionId` → `duplicate` (no cambia nada). `transactionId` distinto para el mismo QR → pago real adicional: `extra_payment` (se registra, la venta no cambia, requiere revisión humana).
+- **Documentación oficial de pey (leída el 12-dic-2026):** cada pago envía su propio evento con un `transactionId` distinto; un QR se puede pagar más de una vez hasta que expira. **No dice** si un reintento de la misma notificación conserva el mismo `transactionId`, ni la política de reintentos, ni los nombres de los headers de firma. El header `webhook-id` se describe como clave de idempotencia, pero tampoco se indica si se repite entre reintentos.
+- **Consecuencia segura:** si un reintento llegara con otro `transactionId`, el sistema lo registra como `extra_payment` y **nunca vuelve a aplicar el pago ni cambia la venta**. El peor caso es un falso aviso de revisión, no un cobro doble. El backend debe guardar `webhook-id` en `payload` para auditar y confirmar el comportamiento real desde los *Webhook Logs* de pey.
+
+### 0.5 Unicidad de `codi_qr_id` en `finish_payment`
+
+Si pey devolviera un `codi_qr_id` que ya pertenece a otro pago, `finish_payment` **no lanza excepción**: deja el intento en `creating`, lo marca `needs_reconciliation = true`, `last_error_code = 'QR_ID_CONFLICT'` y devuelve `{"ok": false, "code": "QR_ID_CONFLICT"}`. `reserve_payment` responde entonces `PX006` y **no se crea otro QR** hasta conciliar. El backend debe tratar cualquier error inesperado de `finish_payment` como resultado incierto y llamar a `fail_payment(..., 'unknown', ...)`.
+
+### 0.6 Eventos tardíos y ventas vencidas
+
+| Situación | Resultado |
+|---|---|
+| Pago antes del vencimiento, procesado después de que venció el QR (job aún no corrió) | `applied`, `was_late = false`. |
+| Pago después del vencimiento, venta `pending` | `applied`, `was_late = true`. |
+| Venta `expired` + pago válido | `applied`, `was_late = true`, venta `paid`. |
+| Venta `expired` + monto incorrecto | `mismatch`; la venta sigue `expired`; el evento queda enlazado para revisión. |
+| Venta `paid` + otro `transactionId` | `extra_payment`. |
+| Mismo `transactionId` repetido | `duplicate`. |
+
+`was_late` significa "se aplicó cuando la venta o el QR ya habían vencido". Los eventos `mismatch`, `extra_payment` y `unmatched` requieren revisión humana: ver `database/diagnostics/002_review_queue.sql`.
+
+### 0.7 Diferencias de firma frente a v0.2
+
+- `create_sale(p_customer jsonb, p_items jsonb, p_max_total_cents bigint)`: el límite es obligatorio y es `bigint`.
+- `process_codi_webhook(..., p_amount_cents bigint, ...)`: `bigint` en lugar de `integer`.
+- `finish_payment` devuelve además `ok`, `sale_status` y `reapplied`, y puede devolver `{"ok": false, "code": "QR_ID_CONFLICT"}`.
+- Las funciones de trigger son `forbid_sales_money_change` y `forbid_payment_money_change` (antes una sola `forbid_money_change`).
+- Nueva función interna `reapply_unmatched_events(text)`.
+- Claves JSON en `snake_case` (`sale_id`, `total_cents`, `payment_id`, `codi_qr_id`, `amount_cents`, `provider_event_id`, `lookup_verified`, `qr_string`...).
+
+### 0.8 Pendiente de integración (backend)
+
+- `backend/src/config/env.js` y `docs/api-contract.md` (v0.2) todavía tratan `MAX_SALE_TOTAL_CENTS` como opcional. Con la migración 002 el backend debe tratarlo como **obligatorio** (o usar 100000 por defecto) y pasarlo en cada llamada a `create_sale`.
+- El contrato externo (camelCase en v0.2) sigue pendiente de confirmar con Verónica: la propuesta es snake_case.
+- Mapear los `errcode` `PXnnn` a HTTP (sección 7.11) y verificar con una llamada real que `supabase-js` los expone en `error.code`.
+
+---
+
+Martín escribe y ejecuta las migraciones de productos; las de ventas y pagos están en `database/002_sales_payments.sql` (Ulisses), pendientes de su revisión. Este documento define lo que el backend necesita.
 
 ---
 

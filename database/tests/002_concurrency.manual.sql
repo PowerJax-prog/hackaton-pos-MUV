@@ -1,0 +1,72 @@
+-- =============================================================================
+-- 002_concurrency.manual.sql  —  PRUEBAS DE CONCURRENCIA (manual, dos sesiones)
+-- =============================================================================
+-- NOTA v0.3: C1 a C7 (incluidas C6 y C7, que cubren la carrera entre webhook, finish_payment y
+-- conciliación) están AUTOMATIZADAS en database/tests/002_concurrency.sh. Este archivo queda como
+-- guion manual de referencia para reproducir un escenario a mano con dos sesiones.
+-- Las claves JSON de evidencia y de salida son snake_case (codi_qr_id, amount_cents, ...).
+-- create_sale exige ahora el tercer parámetro (límite de total; demo: 100000).
+--
+-- SOLO en una base de datos de PRUEBA. Requiere 001 y 002 aplicadas.
+-- Usar dos conexiones: psql (o dos pestañas del SQL Editor en una base de pruebas).
+-- Llamadas RPC en la sesión A dentro de BEGIN sin COMMIT, para mantener el bloqueo.
+-- Limpieza al final: ROLLBACK en ambas sesiones (los datos no quedan).
+-- =============================================================================
+
+-- ----- Preparación (sesión A, se confirma con COMMIT para tener datos visibles) -----
+-- insert into public.products (barcode, name, price_cents, active)
+--   values ('CONC000000001', 'Concurrencia', 1000, true);
+-- -- Guardar en variables manuales: product_id y sale_id (ver salidas).
+-- select public.create_sale(null, jsonb_build_array(jsonb_build_object('productId', '<PRODUCT_ID>', 'quantity', 1)), null);
+
+-- ----- C1. Dos reservas simultáneas para la misma venta: una crea, la otra PX005 -----
+-- Sesión A:
+--   begin;
+--   select public.reserve_payment('<SALE_ID>', 900);   -- crea el intento creating; NO hacer commit aún
+-- Sesión B (se queda esperando el bloqueo de la venta):
+--   select public.reserve_payment('<SALE_ID>', 900);
+-- Sesión A:
+--   commit;
+-- Resultado esperado en B: al terminar A, B recibe PAYMENT_IN_PROGRESS (SQLSTATE PX005).
+-- Verificación: select count(*) from public.payments where sale_id = '<SALE_ID>'; -> 1
+
+-- ----- C2. Cambio de precio durante la creación de una venta -----
+-- Sesión A:
+--   begin;
+--   update public.products set price_cents = 2000 where id = '<PRODUCT_ID>';   -- bloquea la fila
+-- Sesión B:
+--   select public.create_sale(null, jsonb_build_array(jsonb_build_object('productId','<PRODUCT_ID>','quantity',1)), null);
+--   -- B espera a que A termine (FOR SHARE choca con el UPDATE).
+-- Sesión A:
+--   commit;   -- o rollback; en ambos casos B usa el precio confirmado, nunca un valor intermedio.
+-- Verificación: el unit_price_cents de la venta de B debe ser 1000 (rollback) o 2000 (commit).
+
+-- ----- C3. Webhook duplicado llegando al mismo tiempo -----
+-- Sesión A:
+--   begin;
+--   select public.process_codi_webhook('TX-CONC-1', 'codi.qr.payment_received', '<CODI_QR_ID>', <MONTO>, now(), '{}', true);
+-- Sesión B (espera al insert de A):
+--   select public.process_codi_webhook('TX-CONC-1', 'codi.qr.payment_received', '<CODI_QR_ID>', <MONTO>, now(), '{}', true);
+-- Sesión A:
+--   commit;
+-- Resultado esperado: B devuelve {"outcome": "duplicate"} y no cambia nada.
+-- Verificación: select count(*) from public.payment_events where provider_event_id = 'TX-CONC-1'; -> 1
+
+-- ----- C4. Webhook y expiración simultáneos sobre la misma venta -----
+-- Sesión A:
+--   begin;
+--   select public.process_codi_webhook('TX-CONC-2', 'codi.qr.payment_received', '<CODI_QR_ID>', <MONTO>, now(), '{}', true);  -- bloquea venta y pago
+-- Sesión B:
+--   select public.expire_stale_payments('<SALE_ID>');   -- espera
+-- Sesión A:
+--   commit;
+-- Resultado esperado: la venta queda paid. B no la expira (el pago ya no está active).
+-- Si B hubiera entrado primero, el pago tardío se aplica con was_late = true. En ambos casos paid.
+
+-- ----- C5. Dos conciliaciones con la misma evidencia -----
+-- Sesión A: begin; select public.resolve_uncertain_payment('<PAYMENT_ID>', '<EVIDENCIA>');
+-- Sesión B: select public.resolve_uncertain_payment('<PAYMENT_ID>', '<EVIDENCIA>');   -- espera
+-- Sesión A: commit;
+-- Resultado esperado en B: PX008 (el pago ya no está creating/needs_reconciliation).
+
+-- Limpieza: en cada sesión, rollback; o, en la base de pruebas, borrar el proyecto de pruebas.
