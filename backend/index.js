@@ -33,14 +33,13 @@ if (!authConfig.configured) {
         + "Las rutas de productos, ventas y pagos están BLOQUEADAS.");
 }
 if (process.env.RENDER === "true" && authConfig.trustProxyHops === 0) {
-    console.error("AVISO: TRUST_PROXY_HOPS=0 en Render: los límites por IP verán la IP del proxy. Usa 1.");
+    console.error("AVISO: TRUST_PROXY_HOPS=0 en Render: los límites por IP verán la IP del proxy. Define TRUST_PROXY_HOPS (3 verificado; ver docs/auth-setup.md).");
 }
 
 const getSupabase = () => require("./supabase").getSupabase();
 
 const app = createApp({
     authConfig,
-    proxyDebug: authConfig.proxyDebug,
     requireAuth: createAuthMiddleware({ authConfig }),
     productsRouter: require("./routes/products"),
     salesService: createSalesService({ maxSaleTotalCents: salesConfig.maxSaleTotalCents }),

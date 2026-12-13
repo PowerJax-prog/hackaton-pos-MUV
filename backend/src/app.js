@@ -15,7 +15,6 @@ const cors = require("cors");
 const { notFoundHandler, errorHandler } = require("./lib/errors");
 const { createRateLimiter, byIp, byUser, byUserAndSale } = require("./middleware/rateLimit");
 const { createSalesRouter } = require("./routes/sales.routes");
-const { createProxyDebug } = require("./middleware/proxyDebug");
 
 const MINUTE = 60 * 1000;
 
@@ -39,8 +38,6 @@ function createApp({
     frontendUrl = "http://localhost:5173",
     limits = {},
     now,
-    proxyDebug = false,
-    logger = console,
 } = {}) {
     const cfg = { ...DEFAULT_LIMITS, ...limits };
     const make = (name, windowMs, max, key) => createRateLimiter({ name, windowMs, max, key, now });
@@ -71,9 +68,7 @@ function createApp({
     });
 
     // Comprobar la sesión (frontend y Postman). `ip` ayuda a verificar trust proxy en Render.
-    // PROXY_DEBUG=true: registra (solo en logs) cómo ve Express la IP. Va después de requireAuth.
-    const authMeMiddleware = proxyDebug === true ? [createProxyDebug({ app, logger })] : [];
-    app.get("/api/auth/me", ...authMeMiddleware, (req, res) => {
+    app.get("/api/auth/me", (req, res) => {
         res.set("Cache-Control", "no-store");
         res.json({ user: { id: req.user.id }, ip: req.ip });
     });

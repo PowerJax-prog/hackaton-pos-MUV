@@ -514,7 +514,6 @@ test("parseAllowedUserIds: lista de UUID, normaliza, rechaza basura", () => {
 
 test("parseTrustProxyHops: valor explícito, por defecto según RENDER, validación", () => {
     assert.equal(parseTrustProxyHops(undefined, {}), 0);
-    assert.equal(parseTrustProxyHops(undefined, { RENDER: "true" }), 1);
     assert.equal(parseTrustProxyHops("2", {}), 2);
     assert.equal(parseTrustProxyHops("0", { RENDER: "true" }), 0);
     for (const bad of ["-1", "x", "1.5", "10", "true"]) {

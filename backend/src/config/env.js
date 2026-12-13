@@ -136,11 +136,21 @@ function parseAllowedUserIds(raw) {
     return ids;
 }
 
-// Número de proxies de confianza delante del backend (Render = 1). Por defecto: 1 en Render
-// (RENDER=true lo define la plataforma) y 0 en local. Con 0, req.ip es la conexión directa.
+// Número de proxies de confianza delante del backend. Render (infraestructura actual) = 3,
+// verificado manualmente; ver docs/auth-setup.md sección 5.
+// Política FAIL CLOSED: si RENDER=true (lo define la plataforma) la variable es OBLIGATORIA y
+// debe ser válida; si falta o está vacía NO se adivina un valor (un número equivocado vuelve inútiles
+// o falsificables los límites por IP) y el arranque se detiene. En local el valor por defecto es 0
+// (req.ip es la conexión directa).
 function parseTrustProxyHops(raw, env = process.env) {
     if (raw === undefined || String(raw).trim() === "") {
-        return env.RENDER === "true" ? 1 : 0;
+        if (env.RENDER === "true") {
+            throw new Error(
+                "TRUST_PROXY_HOPS es obligatoria en Render (RENDER=true): definela explicitamente "
+                + "(3 para la infraestructura actual; ver docs/auth-setup.md seccion 5)"
+            );
+        }
+        return 0;
     }
     const text = String(raw).trim();
     const hops = /^[0-9]$/.test(text) ? Number(text) : NaN;
@@ -166,8 +176,6 @@ function loadAuthConfig(env = process.env) {
         trustProxyHops: parseTrustProxyHops(env.TRUST_PROXY_HOPS, env),
         // Opcionales: si se definen, el webhook rechaza eventos de otra API key / cuenta.
         expectedPeyApiKeyId: env.PEY_API_KEY_ID || null,
-        // Diagnóstico temporal de IP/proxies (solo logs). Apagado por defecto.
-        proxyDebug: parseBoolean(env.PROXY_DEBUG, false, "PROXY_DEBUG"),
     };
 }
 

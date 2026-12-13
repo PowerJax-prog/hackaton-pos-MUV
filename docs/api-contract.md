@@ -483,7 +483,7 @@ Responder 400 `WEBHOOK_SIGNATURE_INVALID`. **PROVISIONAL**: confirmar con pey si
 | `SUPABASE_SERVICE_ROLE_KEY` | Sí | Clave de servicio. Solo backend, nunca en frontend ni en commits. |
 | `SUPABASE_ANON_KEY` | Sí (auth) | Clave pública del proyecto, solo para validar tokens de cajeros. Nunca la `service_role`. |
 | `POS_ALLOWED_USER_IDS` | Sí (auth) | UUID de cajeros autorizados, separados por comas. Vacía = rutas protegidas bloqueadas. |
-| `TRUST_PROXY_HOPS` | No | Proxies delante del backend. Render = 1 (por defecto 1 si `RENDER=true`). |
+| `TRUST_PROXY_HOPS` | No | Proxies de confianza delante del backend. **Render = 3** (verificado). **Obligatoria con `RENDER=true`**: si falta, está vacía o es inválida el backend no arranca. Local = 0 por defecto. Ver `docs/auth-setup.md` sección 5. |
 | `PAYMENT_MAINTENANCE_ENABLED` | No | `true` por defecto: job que marca intentos estancados para conciliación. |
 | `PEY_API_KEY_ID` | No | Si se define, el webhook rechaza eventos con otro `apiKeyId`. |
 

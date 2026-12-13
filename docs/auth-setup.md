@@ -34,7 +34,7 @@ SUPABASE_URL=https://<proyecto>.supabase.co
 SUPABASE_ANON_KEY=<clave pública anon/publishable>
 POS_ALLOWED_USER_IDS=<uuid-cajero-1>,<uuid-cajero-2>
 SUPABASE_SERVICE_ROLE_KEY=<la que ya tienes; solo backend>
-TRUST_PROXY_HOPS=1        # Render; en local déjalo vacío
+TRUST_PROXY_HOPS=3        # Render: OBLIGATORIA (si falta, el servidor no arranca); en local 0 o vacío
 ```
 
 Un UUID mal escrito en `POS_ALLOWED_USER_IDS` impide arrancar el backend (error de configuración claro). Para añadir o quitar un cajero edita la lista y reinicia el servicio.
@@ -101,9 +101,41 @@ Reglas para el frontend:
 
 ## 5. Render: `trust proxy` y límites por IP
 
-Los límites por IP solo son fiables si Express sabe cuántos proxies hay delante. Render coloca **un** proxy: `TRUST_PROXY_HOPS=1` (también es el valor por defecto cuando `RENDER=true`). Con 0 todos los usuarios compartirían la IP del proxy; con un valor demasiado alto se podría falsificar `X-Forwarded-For`.
+**Configuración (política fail closed):**
+- **Render (`RENDER=true`, lo define la plataforma):** `TRUST_PROXY_HOPS` es **obligatoria**. Si falta, está vacía o contiene un valor inválido (no entero 0-9, `true`, un CIDR, etc.) el backend **no arranca** y registra `Configuración inválida: TRUST_PROXY_HOPS ...`. Para nuestra infraestructura actual: `TRUST_PROXY_HOPS=3`.
+- **Local:** `0` por defecto (variable vacía o ausente); `req.ip` es la conexión directa.
+- Nunca `true` ni rangos CIDR no verificados.
 
-Verificación tras desplegar: `GET /api/auth/me` con tu token debe devolver tu **IP pública real** en `ip` (no una `10.x`/`172.x`). Si no, ajusta `TRUST_PROXY_HOPS`. Esta verificación es obligatoria antes de la demo.
+**Cadena observada (pruebas manuales en la URL pública `*.onrender.com`):** la IP pública real solo se recupera con 3 saltos. Con `TRUST_PROXY_HOPS=1` `GET /api/auth/me` devolvía una IP `10.x` (salto interno de Render) y todos los clientes compartían un solo contador. Express con N saltos confía en el socket y en las N-1 últimas entradas de `X-Forwarded-For`; `req.ip` es la anterior. Los nombres exactos de los saltos intermedios (borde de Cloudflare y balanceador de Render) los deduce el equipo del log; no se verificaron contra documentación oficial.
+
+**Resultados de las pruebas manuales:**
+- `TRUST_PROXY_HOPS=3` devuelve la IP pública real (la misma que ipify).
+- Un `X-Forwarded-For` falsificado, simple o múltiple, no cambió `req.ip` en la ruta pública.
+- Cloudflare rechazó la petición con encabezados alternativos manipulados (`CF-Connecting-IP`, etc.); el backend tampoco los lee.
+- **No probado:** acceso desde otra red distinta a la del equipo.
+
+**Automatizado (`backend/test/trustProxy.test.js`):** 3 saltos recuperan al cliente; valores falsificados al inicio no cambian `req.ip`; `CF-Connecting-IP`/`True-Client-IP`/`X-Real-IP` se ignoran; rotar valores falsos no evade el límite por IP; clientes distintos tienen contadores distintos; con 1 salto saldría una IP interna.
+
+### Riesgo: número fijo de saltos y rutas más cortas
+`TRUST_PROXY_HOPS=3` asume que TODA petición atraviesa los 3 saltos. Un llamador que llegue al backend por una ruta con menos intermediarios controla `req.ip` si envía un `X-Forwarded-For` con 3 o más valores (probado en `trustProxy.test.js`, marcado "RIESGO DOCUMENTADO"). Efecto: puede **evadir el límite por IP** (600/min antes de autenticar, 600/min del webhook) y aparentar otra IP. NO afecta a: la autenticación (JWT + lista blanca), los límites por cajero y por venta (usan el UUID, no la IP), ni la firma del webhook.
+
+**Rutas alternativas revisadas (en el código, sin acceso al panel de Render):**
+- El servidor escucha en `0.0.0.0:$PORT` (necesario en Render). Dentro del código no hay otra forma de acceso ni se puede restringir por origen.
+- **Red privada de Render:** los servicios del mismo workspace/región pueden alcanzar el backend por su nombre interno, sin pasar por el borde público. Es la ruta más corta posible y encaja con el riesgo anterior. Hoy solo la usarían servicios propios del equipo; hay que confirmar en el panel que no existen otros servicios en el workspace ni acceso privado de terceros.
+- Dominio personalizado / URL `*.onrender.com`: pueden tener cadenas distintas; solo se probó la URL pública. Si se agrega un dominio propio, repetir las pruebas.
+- Pendiente de verificar (no confirmado): si un servicio público de Render es alcanzable por otra vía distinta a su URL.
+
+**Hallazgo oficial ([Render: private network](https://render.com/docs/private-network)):** los servicios web **gratuitos** pueden *enviar* peticiones a la red privada pero **no recibirlas**, y los **Static Sites** no forman parte de la red privada. Con el plan gratuito actual, el backend no es alcanzable por la red privada, de modo que la ruta corta descrita arriba no existe hoy. Esto reduce el riesgo, no lo elimina para el futuro (enlace consultado por indicación del equipo; no se releyó la página en esta sesión).
+
+**Cuándo volver a revisar `trust proxy`:** al migrar a un plan de pago (el servicio podría recibir tráfico de la red privada), al agregar dominios personalizados, o al cambiar la infraestructura (más servicios en el workspace, otro proveedor, CDN o balanceador nuevo). Repetir entonces las pruebas manuales con un diagnóstico temporal de IP (el `PROXY_DEBUG` anterior ya se eliminó; habrá que volver a escribirlo) y volver a validar el número de saltos.
+
+**Propuesta (no aplicada; requiere decisión del equipo antes de tocar la confianza):**
+1. Aceptar el riesgo residual mientras no haya más servicios en el workspace (impacto limitado: solo el límite por IP, y requiere estar dentro de la red privada).
+2. No crear servicios ni integraciones adicionales en el mismo workspace que llamen al backend por la red privada sin saberlo; si hacen falta, que no reenvíen `X-Forwarded-For` ajeno.
+3. Opción más robusta: sustituir el número por una lista de rangos de confianza (CIDR) de los saltos reales, de modo que `req.ip` sea la primera dirección no confiable de derecha a izquierda sin depender del largo de la cadena. Exige conocer y mantener los rangos (borde de Cloudflare y red interna de Render) y probar cada cambio.
+4. Si se añade autenticación adicional por IP o listas de bloqueo, NO basarlas en `req.ip` por sí sola.
+
+Los límites en memoria siguen activos y sin cambios. Verificación tras desplegar: `GET /api/auth/me` con tu token debe devolver tu **IP pública real** en `ip`.
 
 Límites en memoria (una instancia, se reinician con el servicio): 600/min por IP antes de autenticar, 300/min por cajero, 30 ventas/min, 6 QR/min por cajero y 3 por venta, webhook 600/min por IP.
 
