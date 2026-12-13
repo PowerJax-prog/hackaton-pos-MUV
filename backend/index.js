@@ -40,6 +40,7 @@ const getSupabase = () => require("./supabase").getSupabase();
 
 const app = createApp({
     authConfig,
+    proxyDebug: authConfig.proxyDebug,
     requireAuth: createAuthMiddleware({ authConfig }),
     productsRouter: require("./routes/products"),
     salesService: createSalesService({ maxSaleTotalCents: salesConfig.maxSaleTotalCents }),

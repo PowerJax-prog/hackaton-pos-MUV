@@ -166,6 +166,8 @@ function loadAuthConfig(env = process.env) {
         trustProxyHops: parseTrustProxyHops(env.TRUST_PROXY_HOPS, env),
         // Opcionales: si se definen, el webhook rechaza eventos de otra API key / cuenta.
         expectedPeyApiKeyId: env.PEY_API_KEY_ID || null,
+        // Diagnóstico temporal de IP/proxies (solo logs). Apagado por defecto.
+        proxyDebug: parseBoolean(env.PROXY_DEBUG, false, "PROXY_DEBUG"),
     };
 }
 
