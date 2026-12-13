@@ -89,8 +89,103 @@ function loadPaymentConfig(env = process.env) {
     };
 }
 
+// Configuración de ventas. MAX_SALE_TOTAL_CENTS es OBLIGATORIO: la función SQL create_sale
+// exige un límite en cada llamada, y el backend nunca debe crear una venta sin límite.
+// Provisional para la demo: 100000 (= $1,000 MXN). Verificar contra los límites de pey.
+function loadSalesConfig(env = process.env) {
+    const raw = env.MAX_SALE_TOTAL_CENTS;
+    if (raw === undefined || String(raw).trim() === "") {
+        throw new Error("Falta MAX_SALE_TOTAL_CENTS en backend/.env (entero en centavos; demo: 100000)");
+    }
+    return { maxSaleTotalCents: parseMaxSaleTotalCents(raw) };
+}
+
+// Acepta número o cadena de solo dígitos; rechaza decimales, notación científica y valores <= 0.
+function parseMaxSaleTotalCents(raw) {
+    const text = typeof raw === "number" ? String(raw) : String(raw).trim();
+    const value = /^[0-9]{1,16}$/.test(text) ? Number(text) : NaN;
+    if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new Error("MAX_SALE_TOTAL_CENTS debe ser un entero de centavos > 0");
+    }
+    return value;
+}
+
+// -----------------------------------------------------------------------------
+// Autenticación del cajero (Supabase Auth) y seguridad básica
+// -----------------------------------------------------------------------------
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// "uuid1, uuid2" -> Set en minúsculas. Un valor mal formado es un error de configuración
+// (mejor fallar al arrancar que ignorar en silencio a un usuario o aceptar basura).
+function parseAllowedUserIds(raw) {
+    const ids = new Set();
+    if (raw === undefined || raw === null || String(raw).trim() === "") {
+        return ids;
+    }
+    for (const part of String(raw).split(",")) {
+        const id = part.trim();
+        if (id === "") {
+            continue;
+        }
+        if (!UUID_PATTERN.test(id)) {
+            throw new Error("POS_ALLOWED_USER_IDS debe ser una lista de UUID separados por comas");
+        }
+        ids.add(id.toLowerCase());
+    }
+    return ids;
+}
+
+// Número de proxies de confianza delante del backend (Render = 1). Por defecto: 1 en Render
+// (RENDER=true lo define la plataforma) y 0 en local. Con 0, req.ip es la conexión directa.
+function parseTrustProxyHops(raw, env = process.env) {
+    if (raw === undefined || String(raw).trim() === "") {
+        return env.RENDER === "true" ? 1 : 0;
+    }
+    const text = String(raw).trim();
+    const hops = /^[0-9]$/.test(text) ? Number(text) : NaN;
+    if (!Number.isInteger(hops)) {
+        throw new Error("TRUST_PROXY_HOPS debe ser un entero de 0 a 9");
+    }
+    return hops;
+}
+
+// No lanza si faltan SUPABASE_URL / SUPABASE_ANON_KEY / POS_ALLOWED_USER_IDS: devuelve
+// configured=false y las rutas protegidas responden 503 (fallan cerradas). Solo lanza si un
+// valor presente está mal formado.
+function loadAuthConfig(env = process.env) {
+    const allowedUserIds = parseAllowedUserIds(env.POS_ALLOWED_USER_IDS);
+    const supabaseUrl = env.SUPABASE_URL || "";
+    // Clave pública (anon / publishable). NUNCA la service_role.
+    const anonKey = env.SUPABASE_ANON_KEY || "";
+    return {
+        supabaseUrl,
+        anonKey,
+        allowedUserIds,
+        configured: Boolean(supabaseUrl && anonKey && allowedUserIds.size > 0),
+        trustProxyHops: parseTrustProxyHops(env.TRUST_PROXY_HOPS, env),
+        // Opcionales: si se definen, el webhook rechaza eventos de otra API key / cuenta.
+        expectedPeyApiKeyId: env.PEY_API_KEY_ID || null,
+    };
+}
+
+function parseBoolean(value, defaultValue, name) {
+    if (value === undefined || value === "") {
+        return defaultValue;
+    }
+    if (value === "true") return true;
+    if (value === "false") return false;
+    throw new Error(`${name} debe ser "true" o "false"`);
+}
+
 module.exports = {
     loadPaymentConfig,
+    loadSalesConfig,
+    loadAuthConfig,
+    parseAllowedUserIds,
+    parseTrustProxyHops,
+    parseBoolean,
+    parseMaxSaleTotalCents,
     assertSafePeyBaseUrl,
     MIN_QR_EXPIRATION_SECONDS,
     DEFAULT_QR_EXPIRATION_SECONDS,

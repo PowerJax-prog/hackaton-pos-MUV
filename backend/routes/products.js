@@ -53,8 +53,12 @@ function parseProduct(body, { partial = false } = {}) {
   return { data: out };
 }
 
-const fail = (res, error) =>
-  res.status(500).json({ error: "Error de base de datos", detail: error.message });
+// No se devuelve error.message de Supabase/PostgreSQL al cliente (puede revelar tablas o
+// restricciones); solo se registra el código.
+const fail = (res, error) => {
+  console.error("[products] error de base de datos", { code: error && error.code });
+  return res.status(500).json({ error: "Error de base de datos" });
+};
 
 // GET /api/products/barcode/:barcode
 router.get("/barcode/:barcode", async (req, res) => {
@@ -122,7 +126,7 @@ router.delete("/:id", limitWrites, async (req, res) => {
 
 // Express 5 reenvía rechazos async aquí
 router.use((err, _req, res, _next) => {
-  console.error("[products]", err.message);
+  console.error("[products] error no controlado", { name: err && err.name });
   res.status(500).json({ error: "Error interno" });
 });
 

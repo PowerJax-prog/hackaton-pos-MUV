@@ -56,6 +56,37 @@ Este documento no contiene secretos. Las variables de entorno se describen solo 
 
 ---
 
+## 1.9 Autenticación y límites (**implementado**)
+
+Todas las rutas de `/api/products`, `/api/sales` (incluido `/payment`) y `/api/auth` exigen sesión del cajero:
+
+```
+Authorization: Bearer <access_token de Supabase Auth>
+```
+
+| Ruta | Acceso |
+|---|---|
+| `GET /api/health` | Público. |
+| `POST /api/webhooks/pey` | Sin sesión; autenticado por firma Standard Webhooks (§6). |
+| `GET /api/auth/me` | Sesión. Devuelve `{ "user": { "id": "…" }, "ip": "…" }` (comprobar sesión; `ip` sirve para verificar `trust proxy`). |
+| `/api/products/*`, `/api/sales/*` | Sesión y usuario en `POS_ALLOWED_USER_IDS`. |
+
+Errores (formato `{ "error": { "code", "message" } }`):
+
+| HTTP | Código | Significado |
+|---|---|---|
+| 401 | `UNAUTHENTICATED` | Token ausente, mal formado, inválido, vencido o revocado. Incluye `WWW-Authenticate: Bearer`. |
+| 403 | `FORBIDDEN` | Token válido pero usuario fuera de la lista blanca (o sesión anónima). |
+| 429 | `RATE_LIMITED` | Demasiadas solicitudes. Incluye `Retry-After` (segundos). |
+| 503 | `AUTH_NOT_CONFIGURED` | Falta `SUPABASE_URL`, `SUPABASE_ANON_KEY` o `POS_ALLOWED_USER_IDS`: las rutas protegidas quedan **bloqueadas**. |
+| 503 | `AUTH_UNAVAILABLE` | Supabase Auth no respondió; no se concede acceso. El frontend puede reintentar. |
+
+Límites por minuto (en memoria, una instancia): 600 por IP antes de autenticar; 300 por cajero; 30 ventas nuevas por cajero; **6 solicitudes de QR por cajero y 3 por cajero y venta**; webhook 600 por IP. Los errores de productos (módulo de Martín) conservan su formato propio `{ "error": "texto" }`, sin `detail`. El router de productos mantiene además su límite interno de escrituras.
+
+Todas las secciones de rutas de abajo se leen con esta autenticación añadida, salvo `/api/health` y el webhook.
+
+---
+
 ## 2. Endpoints
 
 | Método y ruta | Responsable | Descripción |
@@ -153,7 +184,9 @@ Reglas de validación:
 - `items`: de 1 a 50 líneas. Un `productId` repetido se fusiona sumando `quantity`.
 - `quantity`: entero de 1 a 99 por línea (después de fusionar).
 - `customer` es opcional. Se almacena para el recibo, pero **no se devuelve**. `name` máximo 100 caracteres; `email` con formato válido; `phone` de 10 dígitos.
-- Si el total supera `MAX_SALE_TOTAL_CENTS` (cuando está configurado), responde 400 `VALIDATION_ERROR`.
+- `MAX_SALE_TOTAL_CENTS` es **obligatorio** (el backend no arranca sin él; demo provisional: 100000 = $1,000 MXN). Si el total lo supera, responde 400 `VALIDATION_ERROR` con `details: { reason: "SALE_TOTAL_EXCEEDED", maxTotalCents }`.
+- Cualquier otro campo de la entrada (precio, total, nombre, estado) se **ignora**: los importes salen solo de la base de datos.
+- `quantity` debe ser un número entero (`2`, no `"2"`). `productId` debe ser un UUID.
 
 Respuesta 201:
 
@@ -180,7 +213,8 @@ Respuesta 201:
 Notas:
 
 - El precio unitario se lee de la base de datos dentro de la transacción de creación y se guarda en `sale_items`.
-- Errores: 400 `VALIDATION_ERROR`, 404 `PRODUCT_NOT_FOUND` (cualquier `productId` inexistente o dado de baja).
+- Errores: 400 `VALIDATION_ERROR` (incluye `details.field` con el campo inválido), 400 `INVALID_JSON`, 404 `PRODUCT_NOT_FOUND` (cualquier `productId` inexistente o dado de baja), 500 `INTERNAL_ERROR`.
+- **Implementado** en `backend/src/routes/sales.routes.js` y `backend/src/services/sales.service.js` (ver `docs/sales-api-postman.md`). Sin autenticación ni `RATE_LIMITED` todavía: solo para localhost hasta resolverlo (§8).
 
 ### 2.4 `POST /api/sales/:id/payment`
 
@@ -225,8 +259,19 @@ Errores:
 | 409 | `SALE_EXPIRED` | Venta vencida. |
 | 409 | `PAYMENT_IN_PROGRESS` | Solicitud en curso. |
 | 409 | `PAYMENT_PENDING_RECONCILIATION` | Resultado incierto pendiente de conciliación. |
+| 409 | `PAYMENT_STATE_CONFLICT` | El estado del cobro cambió durante la solicitud (RPC `PX008`). Consultar `GET /api/sales/:id`. |
+| 400 | `VALIDATION_ERROR` | `id` que no es UUID (`details.field = "id"`). |
 | 502 | `PAYMENT_PROVIDER_ERROR` | pey rechazó la solicitud. **No se creó QR.** |
 | 503 | `PAYMENT_PROVIDER_UNAVAILABLE` | Resultado incierto. El intento queda marcado para conciliación. **No se crea otro QR automáticamente.** |
+| 503 | `PAYMENT_PROVIDER_UNAVAILABLE` | También se usa si falta `CODI_API_KEY` (no se crea ningún intento) y si pey creó el QR pero no pudo guardarse (`finish_payment` falló o `QR_ID_CONFLICT`): el intento queda marcado para conciliación. |
+| 500 | `INTERNAL_ERROR` | Fallo de base de datos o defecto local; sin detalles. |
+
+**Implementado** en `backend/src/services/payments.service.js` y `backend/src/routes/sales.routes.js` (ver `docs/payments-api-postman.md`). Detalles:
+
+- Respuestas con `Cache-Control: no-store`. El cuerpo de la petición se ignora: el importe sale de `reserve_payment` (`payments.amount_cents`).
+- Orden: `reserve_payment` → una sola llamada a pey → `finish_payment`. Rechazo seguro → `fail_payment('not_created')` (502). Resultado incierto → `fail_payment('unknown')` (503). Error al guardar el QR → `fail_payment('unknown', 'FINISH_PAYMENT_FAILED')` (503). Ningún paso se reintenta automáticamente.
+- Un fallo del propio `fail_payment` se registra (solo códigos) y la respuesta es igual; el intento queda `creating` y `reserve_payment` lo bloquea (`PX005`, luego `PX006` al marcarlo `mark_stale_creating_payments`).
+- Esta ruta nunca marca la venta como pagada; solo lo hará el webhook verificado (pendiente).
 
 ### 2.5 `GET /api/sales/:id`
 
@@ -244,7 +289,8 @@ Respuesta 200:
   ],
   "paymentStatus": "active",
   "paidAt": null,
-  "expiresAt": "2026-12-11T18:15:00Z"
+  "expiresAt": "2026-12-11T18:15:00Z",
+  "createdAt": "2026-12-11T18:00:00Z"
 }
 ```
 
@@ -263,11 +309,16 @@ Reglas:
 
 - Antes de responder, la consulta ejecuta el vencimiento de **esa** venta (ver §3.3), para que el estado no quede atrasado si el proceso de fondo no ha corrido.
 - Frontend: sondeo cada 3 segundos mientras `status` sea `pending`; detener en `paid` o `expired`.
-- Errores: 404 `SALE_NOT_FOUND`.
+- `createdAt` se añadió (campo nuevo, compatible) para que el recibo muestre la fecha. **Pendiente de confirmar con Verónica.**
+- La respuesta lleva `Cache-Control: no-store`.
+- Errores: 400 `VALIDATION_ERROR` (`id` que no es UUID), 404 `SALE_NOT_FOUND`, 500 `INTERNAL_ERROR`.
+- **Implementado** (ver `docs/sales-api-postman.md`). Las fechas salen en ISO 8601 UTC con milisegundos (`2026-12-11T18:00:00.000Z`).
 
-### 2.6 `POST /api/webhooks/pey` — PENDIENTE
+### 2.6 `POST /api/webhooks/pey` — IMPLEMENTADO (pendiente de prueba real)
 
-Ver §6. No está implementado. Requiere cuerpo sin procesar y verificación de firma antes de cualquier cambio de estado.
+Además: 400 `WEBHOOK_SOURCE_MISMATCH` si se configuró `PEY_API_KEY_ID` / `PEY_BANK_ACCOUNT_ID` y el evento firmado trae otro valor.
+
+Ver §6 y `docs/webhooks-pey.md` (configuración en el portal y Render). Respuestas: 200 (con `outcome`), 400 `WEBHOOK_SIGNATURE_INVALID`, 400 `WEBHOOK_PAYLOAD_INVALID`, 503 `WEBHOOK_TEMPORARILY_UNAVAILABLE`, 503 `WEBHOOK_NOT_CONFIGURED`. Requiere cuerpo sin procesar y verificación de firma antes de cualquier cambio de estado.
 
 ---
 
@@ -371,7 +422,7 @@ Un fallo al leer el cuerpo de una respuesta 2xx se clasifica como `unknown`. Un 
 
 ---
 
-## 6. Webhooks y conciliación (**PENDIENTE de implementación**)
+## 6. Webhooks y conciliación (**webhook implementado; conciliación manual pendiente**)
 
 ### 6.1 Principios
 
@@ -427,9 +478,14 @@ Responder 400 `WEBHOOK_SIGNATURE_INVALID`. **PROVISIONAL**: confirmar con pey si
 | `PEY_WEBHOOK_SECRET` | Sí (para webhooks) | Secreto de verificación de firma. Solo en backend. |
 | `PEY_BANK_ACCOUNT_ID` | No | Cuenta bancaria CoDi opcional. |
 | `PAYMENT_EXPIRATION_SECONDS` | No | Vencimiento del QR. Por defecto **900**. Mínimo **360**. No se acepta 0. |
-| `MAX_SALE_TOTAL_CENTS` | Sí (para vender) | Límite de total por venta, en centavos. **PROVISIONAL: 100000 ($1 000).** La función SQL `create_sale` lo exige; `env.js` aún lo trata como opcional y debe pasarlo siempre. |
+| `MAX_SALE_TOTAL_CENTS` | **Sí (obligatoria; el backend no arranca sin ella)** | Límite de total por venta, en centavos. **PROVISIONAL: 100000 ($1 000).** La función SQL `create_sale` lo exige; `env.js` aún lo trata como opcional y debe pasarlo siempre. |
 | `SUPABASE_URL` | Sí | URL del proyecto Supabase. Solo backend. Usado por `backend/supabase.js` (Martín); compartido con ventas y pagos. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Sí | Clave de servicio. Solo backend, nunca en frontend ni en commits. |
+| `SUPABASE_ANON_KEY` | Sí (auth) | Clave pública del proyecto, solo para validar tokens de cajeros. Nunca la `service_role`. |
+| `POS_ALLOWED_USER_IDS` | Sí (auth) | UUID de cajeros autorizados, separados por comas. Vacía = rutas protegidas bloqueadas. |
+| `TRUST_PROXY_HOPS` | No | Proxies delante del backend. Render = 1 (por defecto 1 si `RENDER=true`). |
+| `PAYMENT_MAINTENANCE_ENABLED` | No | `true` por defecto: job que marca intentos estancados para conciliación. |
+| `PEY_API_KEY_ID` | No | Si se define, el webhook rechaza eventos con otro `apiKeyId`. |
 
 ---
 
@@ -439,3 +495,4 @@ Responder 400 `WEBHOOK_SIGNATURE_INVALID`. **PROVISIONAL**: confirmar con pey si
 - **Verónica:** mostrar `paymentStatus` (incluido `pending_confirmation`), `qrImage`/`qrString`, sondeo cada 3 segundos, no reintentar automáticamente tras 503, formato de recibo.
 - **Ulisses:** implementar ventas, pagos, webhooks y conciliación tras aprobar el esquema y verificar la firma oficial.
 - **Todos:** decidir la protección `RATE_LIMITED` (PENDIENTE) y la política de CORS para la demo.
+- **Autenticación de `POST /api/sales` y `GET /api/sales/:id` (PENDIENTE, bloquea publicar en Render):** hoy cualquiera con acceso al backend puede crear y consultar ventas por UUID. Debe resolverse junto con la de `POST/PUT/DELETE /api/products` (§2.2c) antes del despliegue.
