@@ -39,7 +39,7 @@ export default function ManualCodeEntry({ value, onChange, onSubmit, loading }) 
         autoComplete="off"
         spellCheck={false}
         enterKeyHint="search"
-        className="h-10 w-full rounded-full border border-search-line bg-search pl-4 pr-20 text-sm text-slate-100 transition-colors duration-200 placeholder:text-slate-400 focus:border-sky focus:outline-none"
+        className="h-9 w-full rounded-full border border-search-line bg-search pl-4 pr-20 text-xs text-slate-200 transition-colors duration-200 placeholder-[#4F707D] focus:border-sky focus:outline-none"
       />
       <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
         {value && !loading && (

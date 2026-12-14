@@ -129,10 +129,10 @@ export default function PaymentQRModal({ open, sale, payment, onPaid, onCancel }
     <Modal open={open} labelledBy="pay-title">
       <div className="flex items-start justify-between gap-3 bg-topbar px-6 py-5 text-white">
         <div className="min-w-0">
-          <h2 id="pay-title" className="text-lg font-bold">
-            Cobro con <span className="text-sky">CoDi</span>
+          <h2 id="pay-title" className="text-sm font-extrabold uppercase tracking-[0.05em]">
+            Cobro con <span className="text-mint">CoDi</span>
           </h2>
-          <p className="num mt-0.5 truncate text-xs font-medium text-slate-300">
+          <p className="num mt-0.5 truncate text-[11px] font-medium text-subtle">
             {sale?.folio ? `Folio ${sale.folio}` : 'Venta pendiente'}
             {payment?.reference ? ` · ${payment.reference}` : ''}
           </p>
@@ -142,7 +142,7 @@ export default function PaymentQRModal({ open, sale, payment, onPaid, onCancel }
             type="button"
             onClick={() => onCancel?.(status)}
             aria-label="Cerrar"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10 text-slate-200 transition-colors hover:bg-white/20 hover:text-white"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10 text-mint transition-colors hover:bg-white/20 hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
@@ -151,12 +151,12 @@ export default function PaymentQRModal({ open, sale, payment, onPaid, onCancel }
 
       <div className="px-6 pb-6 pt-5">
         <div className="text-center">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-muted">Total a pagar</p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-muted">Total a pagar</p>
           <p className="num mt-1 text-4xl font-extrabold text-ink">{formatCents(amountCents)}</p>
         </div>
 
         <div className="mt-5 flex justify-center">
-          <div className="relative rounded-2xl border border-sky-100 bg-[#FFFFFF] p-4 shadow-md shadow-sky-900/5">
+          <div className="relative rounded-xl border border-slate-100 bg-white p-4 shadow-card">
             {qr.src ? (
               <img
                 src={qr.src}
@@ -165,17 +165,17 @@ export default function PaymentQRModal({ open, sale, payment, onPaid, onCancel }
                 className={`h-56 w-56 bg-white object-contain transition-opacity duration-300 [image-rendering:pixelated] ${status === 'paid' ? 'opacity-10' : ''}`}
               />
             ) : (
-              <div className="grid h-56 w-56 place-items-center p-6 text-center text-sm text-[#475569]">
+              <div className="grid h-56 w-56 place-items-center p-6 text-center text-xs text-muted">
                 {qr.failed ? (
                   'No se recibió un código QR válido. Cierra esta ventana y vuelve a cobrar.'
                 ) : (
-                  <Loader2 className="h-8 w-8 animate-spin text-[#0066CC]" aria-label="Generando QR" />
+                  <Loader2 className="h-8 w-8 animate-spin text-petrol" aria-label="Generando QR" />
                 )}
               </div>
             )}
             {status === 'paid' && (
               <div className="absolute inset-0 grid place-items-center animate-pop">
-                <span className="grid h-20 w-20 place-items-center rounded-full bg-success text-white shadow-lg shadow-emerald-500/30">
+                <span className="grid h-20 w-20 place-items-center rounded-full bg-mint text-white shadow-lg shadow-mint/30">
                   <CheckCircle2 className="h-11 w-11" strokeWidth={2.25} />
                 </span>
               </div>
@@ -185,59 +185,59 @@ export default function PaymentQRModal({ open, sale, payment, onPaid, onCancel }
 
         <div className="mt-5" aria-live="polite">
           {status === 'waiting' && (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-sky-100 bg-sky-50 px-4 py-3">
-              <p className="flex items-center gap-2.5 text-sm font-semibold text-brand">
-                <span className="h-2 w-2 rounded-full bg-brand animate-soft-pulse" aria-hidden="true" />
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-mint/30 bg-mint/10 px-4 py-3">
+              <p className="flex items-center gap-2.5 text-xs font-semibold text-petrol">
+                <span className="h-2 w-2 rounded-full bg-mint animate-soft-pulse" aria-hidden="true" />
                 Esperando el pago del cliente
               </p>
               {remaining && (
-                <span className="num flex shrink-0 items-center gap-1.5 text-sm font-bold text-brand">
+                <span className="num flex shrink-0 items-center gap-1.5 text-sm font-bold text-petrol">
                   <Clock className="h-4 w-4" aria-hidden="true" /> {remaining}
                 </span>
               )}
             </div>
           )}
           {status === 'paid' && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm font-semibold text-green-700 animate-fade-in">
-              <CheckCircle2 className="h-5 w-5" /> Pago confirmado por el banco
+            <div className="flex items-center gap-2.5 rounded-lg border border-mint/30 bg-mint/10 px-4 py-3 text-xs font-semibold text-petrol animate-fade-in">
+              <CheckCircle2 className="h-5 w-5 text-mint" /> Pago confirmado por el banco
             </div>
           )}
           {status === 'late' && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            <div className="flex items-center gap-2.5 rounded-lg border border-sun/40 bg-sun/10 px-4 py-3 text-xs font-semibold text-ink">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sun" aria-hidden="true" />
               El QR venció. Verificando si llegó un pago de último momento…
             </div>
           )}
           {status === 'blocked' && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+            <div className="flex items-start gap-2.5 rounded-lg border border-coral/30 bg-coral/10 px-4 py-3 text-xs font-medium text-coral" role="alert">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <p>{blockedMessage} El cobro sigue guardado en el ticket; verifica antes de cobrar de nuevo.</p>
             </div>
           )}
           {status === 'failed' && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <div className="flex items-start gap-2.5 rounded-lg border border-coral/30 bg-coral/10 px-4 py-3 text-xs font-medium text-coral">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
               <p>El QR venció sin recibir el pago. Cierra esta ventana y genera un cobro nuevo.</p>
             </div>
           )}
           {connectionIssue && status === 'waiting' && (
-            <p className="mt-2 text-center text-sm font-medium text-amber-700">Conexión inestable, seguimos verificando…</p>
+            <p className="mt-2 text-center text-xs font-semibold text-sun">Conexión inestable, seguimos verificando…</p>
           )}
         </div>
 
         {status === 'waiting' && (
-          <ul className="mt-4 space-y-2 text-sm text-muted">
+          <ul className="mt-4 space-y-2 text-xs text-muted">
             <li className="flex items-center gap-2.5">
-              <Smartphone className="h-4 w-4 shrink-0 text-brand" /> El cliente escanea el QR desde la app de su banco.
+              <Smartphone className="h-4 w-4 shrink-0 text-mint" /> El cliente escanea el QR desde la app de su banco.
             </li>
             <li className="flex items-center gap-2.5">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-brand" /> La venta se confirma solo con el aviso del banco.
+              <ShieldCheck className="h-4 w-4 shrink-0 text-mint" /> La venta se confirma solo con el aviso del banco.
             </li>
           </ul>
         )}
 
         {status !== 'paid' && (
-          <button type="button" onClick={() => onCancel?.(status)} className="btn-soft mt-5 h-12 w-full">
+          <button type="button" onClick={() => onCancel?.(status)} className="btn-soft mt-5 h-11 w-full font-bold uppercase tracking-wider">
             {status === 'failed' ? 'Cerrar y crear venta nueva' : 'Volver al ticket'}
           </button>
         )}

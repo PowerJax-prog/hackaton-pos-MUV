@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, LayoutGrid, MonitorSmartphone, ScanBarcode, ShoppingBag, ShoppingCart, X } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Home, ScanBarcode, ShoppingBag, Star, X } from 'lucide-react'
 import AppHeader from './components/AppHeader'
 import Cart from './components/Cart'
 import ManualCodeEntry from './components/ManualCodeEntry'
@@ -41,11 +41,11 @@ function Toast({ toast }) {
     <div className="pointer-events-none fixed inset-x-0 top-5 z-[60] flex justify-center px-4" role="status" aria-live="polite">
       <div
         key={toast.id}
-        className={`flex items-center gap-2.5 rounded-xl bg-white px-4 py-3 text-sm font-semibold shadow-xl shadow-sky-900/10 ring-1 animate-sheet-in ${
-          ok ? 'text-ink ring-sky-100' : 'text-red-600 ring-red-200'
+        className={`flex items-center gap-2.5 rounded-xl bg-white px-4 py-3 text-xs font-semibold shadow-xl shadow-topbar/10 ring-1 animate-sheet-in ${
+          ok ? 'text-ink ring-mint/30' : 'text-coral ring-coral/30'
         }`}
       >
-        {ok ? <CheckCircle2 className="h-5 w-5 text-cerulean" /> : <AlertCircle className="h-5 w-5" />}
+        {ok ? <CheckCircle2 className="h-5 w-5 shrink-0 text-mint" /> : <AlertCircle className="h-5 w-5 shrink-0" />}
         {toast.message}
       </div>
     </div>
@@ -407,16 +407,17 @@ export default function App({ userEmail = null, onSignOut }) {
 
   const codiState = checkoutLoading ? 'GENERANDO' : qrActive ? 'EN PAGO' : receipt ? 'PAGADO' : 'LISTO'
   const metrics = [
-    { label: 'Artículos', value: count, bg: 'bg-[#0066CC]' },
-    { label: 'Subtotal', value: formatCents(totalCents), bg: 'bg-[#0284C7]' },
-    { label: 'Estado CoDi', value: codiState, bg: 'bg-[#1D4ED8]' },
-    { label: 'Orden actual', value: `#${String(orderNumber).padStart(3, '0')}`, bg: 'bg-[#00478F]' },
+    { label: 'Artículos en caja', value: count, hint: 'Piezas agregadas', bg: 'bg-coral' },
+    { label: 'Subtotal venta', value: formatCents(totalCents), hint: 'Importe acumulado', bg: 'bg-sun' },
+    { label: 'Estado CoDi', value: codiState, hint: 'Pasarela digital', bg: 'bg-mint' },
+    { label: 'Orden actual', value: `#${String(orderNumber).padStart(3, '0')}`, hint: 'Folio de caja', bg: 'bg-petrol' },
   ]
   const navItems = [
-    { label: 'Caja', icon: ShoppingCart, href: '#top', active: true },
+    { label: 'Caja', icon: Home, href: '#top', active: true },
     { label: 'Escáner', icon: ScanBarcode, href: '#scanner' },
-    { label: 'Productos', icon: LayoutGrid, href: '#catalog' },
+    { label: 'Productos', icon: Star, href: '#catalog' },
   ]
+  const terminalItems = ['Caja 01', 'CoDi activo', 'Turno local']
 
   return (
     <div id="top" className="min-h-dvh bg-bg">
@@ -433,69 +434,76 @@ export default function App({ userEmail = null, onSignOut }) {
       <div className="flex">
         {/* Sidebar: fijo en escritorio, panel deslizable en móvil */}
         {menuOpen && (
-          <div className="fixed inset-0 z-40 bg-[#072540]/50 backdrop-blur-sm animate-fade-in lg:hidden" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+          <div className="fixed inset-0 z-40 bg-topbar/60 backdrop-blur-sm animate-fade-in lg:hidden" onClick={() => setMenuOpen(false)} aria-hidden="true" />
         )}
         <aside
-          className={`fixed inset-y-0 left-0 z-50 flex w-52 flex-col bg-sidebar text-slate-200 transition-transform duration-300 ease-out lg:sticky lg:top-16 lg:z-auto lg:h-[calc(100dvh-4rem)] lg:translate-x-0 lg:transition-none ${
+          className={`fixed inset-y-0 left-0 z-50 flex w-52 flex-col justify-between bg-sidebar py-4 transition-transform duration-300 ease-out lg:sticky lg:top-16 lg:z-auto lg:h-[calc(100dvh-4rem)] lg:translate-x-0 lg:transition-none ${
             menuOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
           aria-label="Navegación"
         >
-          <div className="flex items-center justify-between px-4 py-4 lg:hidden">
-            <p className="text-base font-extrabold tracking-wider text-white">
-              KOBO<span className="text-sky">POS</span>
-            </p>
-            <button
-              type="button"
-              onClick={() => setMenuOpen(false)}
-              aria-label="Cerrar menú"
-              className="grid h-8 w-8 place-items-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <nav className="flex-1 divide-y divide-sidebar-line border-y border-sidebar-line lg:border-t-0">
-            {navItems.map(({ label, icon: Icon, href, active }) => (
-              <a
-                key={label}
-                href={href}
+          <div>
+            <div className="flex items-center justify-between px-5 pb-3 lg:hidden">
+              <p className="text-[20px] font-extrabold uppercase tracking-[0.06em]">
+                <span className="text-white">KOBO</span>
+                <span className="text-coral">POS</span>
+              </p>
+              <button
+                type="button"
                 onClick={() => setMenuOpen(false)}
-                aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-3 px-5 py-3.5 text-sm font-semibold transition-colors ${
-                  active ? 'border-l-4 border-sky bg-white/[0.06] pl-4 text-sky' : 'text-slate-300 hover:bg-white/[0.04] hover:text-white'
-                }`}
+                aria-label="Cerrar menú"
+                className="grid h-8 w-8 place-items-center rounded-lg text-mint hover:bg-white/10"
               >
-                <Icon className={`h-5 w-5 ${active ? 'text-sky' : 'text-sky-soft/80'}`} aria-hidden="true" /> {label}
-              </a>
-            ))}
-          </nav>
-          <div className="border-t border-sidebar-line px-5 py-4">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-sky-soft">Terminal</p>
-            <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-white">
-              <MonitorSmartphone className="h-4 w-4 text-sky-soft" aria-hidden="true" /> Caja 01
-            </p>
-            <p className="mt-1 flex items-center gap-2 text-xs text-slate-300">
-              <span className="h-2 w-2 rounded-full bg-online" aria-hidden="true" /> CoDi Activo
-            </p>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <nav className="border-t border-sidebar-line lg:border-t-0">
+              {navItems.map(({ label, icon: Icon, href, active }) => (
+                <a
+                  key={label}
+                  href={href}
+                  onClick={() => setMenuOpen(false)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`flex items-center gap-3 border-b border-sidebar-line px-5 py-3.5 text-[11px] font-semibold uppercase tracking-[0.12em] transition-colors hover:bg-white/[0.04] ${
+                    active ? 'text-sun' : 'text-mint-text hover:text-white'
+                  }`}
+                >
+                  <Icon className={`h-[18px] w-[18px] ${active ? 'text-sun' : 'text-mint'}`} aria-hidden="true" /> {label}
+                </a>
+              ))}
+            </nav>
+          </div>
+          <div className="px-5 pb-4 pt-6">
+            <p className="mb-3 text-[11px] font-bold uppercase tracking-[0.12em] text-mint">Terminal</p>
+            <ul>
+              {terminalItems.map((t) => (
+                <li key={t} className="py-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-mint-soft">
+                  {t}
+                </li>
+              ))}
+            </ul>
           </div>
         </aside>
 
         {/* Área central de trabajo */}
-        <main className="min-w-0 flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-8">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[#0B3359]/60">Caja / Nueva venta</p>
+        <main className="min-w-0 flex-1 overflow-y-auto bg-bg p-4 pb-28 sm:p-6 sm:pb-28 lg:pb-6">
+          <p className="mb-4 text-[11px] font-bold uppercase tracking-[0.1em]">
+            <span className="text-ink">Caja</span> <span className="text-muted">/ Punto de venta</span>
+          </p>
 
-          <section aria-label="Resumen de la venta" className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <section aria-label="Resumen de la venta" className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
             {metrics.map((m) => (
-              <div key={m.label} className={`rounded-xl px-4 py-4 text-center text-white shadow-sm ${m.bg}`}>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-white/80">{m.label}</p>
-                <p className="num mt-1 truncate text-2xl font-extrabold" aria-live="polite">
+              <div key={m.label} className={`flex flex-col items-center justify-center rounded-xl px-4 py-4 text-center text-white shadow-sm ${m.bg}`}>
+                <p className="text-xs font-medium text-white/90">{m.label}</p>
+                <p className="num mt-1 max-w-full truncate text-[26px] font-bold leading-tight text-white lg:text-[28px]" aria-live="polite">
                   {m.value}
                 </p>
+                <p className="mt-0.5 text-[9px] text-white/75">{m.hint}</p>
               </div>
             ))}
           </section>
 
-          <div className="mt-5 grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
             <div className="space-y-5 lg:col-span-7">
               <ScannerCard
                 onProductScanned={handleProductScanned}
@@ -540,15 +548,15 @@ export default function App({ userEmail = null, onSignOut }) {
 
       {/* Barra inferior en móvil: total y acceso directo al ticket */}
       <div className="fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:hidden">
-        <div className="mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl bg-topbar px-4 py-3 text-white shadow-2xl shadow-sky-900/30">
+        <div className="mx-auto flex max-w-xl items-center justify-between gap-3 rounded-xl bg-topbar px-4 py-3 text-white shadow-2xl shadow-topbar/30">
           <div className="min-w-0">
-            <p className="num truncate text-xs text-slate-300">
+            <p className="num truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-mint">
               {count} {count === 1 ? 'producto' : 'productos'}
             </p>
             <p className="num text-xl font-extrabold">{formatCents(totalCents)}</p>
           </div>
-          <a href="#ticket" className="btn-primary h-12 shrink-0 bg-[#0066CC] hover:bg-[#00478F]">
-            <ShoppingBag className="h-5 w-5" /> {count > 0 ? 'Ver ticket y cobrar' : 'Ver ticket'}
+          <a href="#ticket" className="btn-primary h-11 shrink-0">
+            <ShoppingBag className="h-4 w-4" /> {count > 0 ? 'Ver ticket y cobrar' : 'Ver ticket'}
           </a>
         </div>
       </div>

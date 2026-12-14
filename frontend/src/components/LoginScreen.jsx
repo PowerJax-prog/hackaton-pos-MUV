@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AlertCircle, Info, Loader2, Lock, User } from 'lucide-react'
 
 const inputClass =
-  'h-12 w-full rounded-xl border-0 bg-field pl-11 pr-4 text-sm text-slate-700 transition-shadow placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40'
+  'h-11 w-full rounded-lg border-0 bg-field pl-11 pr-4 text-xs text-slate-700 transition-shadow placeholder:text-subtle focus:outline-none focus:ring-2 focus:ring-mint/40'
 
 /** Inicio de sesión del cajero (Supabase Auth, correo y contraseña; sin registro público). */
 export default function LoginScreen({ onSignIn, notice }) {
@@ -30,20 +30,20 @@ export default function LoginScreen({ onSignIn, notice }) {
   }
 
   return (
-    <main className="grid min-h-dvh place-items-center bg-gradient-to-br from-[#0077E6] via-[#0062CC] to-[#004499] px-4 py-10">
-      <div className="grid w-full max-w-4xl overflow-hidden rounded-3xl bg-white shadow-2xl animate-sheet-in md:grid-cols-2">
-        {/* Panel azul con esferas 3D */}
-        <section className="relative overflow-hidden bg-gradient-to-br from-[#0072E5] to-[#004A9F] px-8 pb-36 pt-10 text-white md:rounded-r-[3rem] md:px-12 md:pb-12 md:pt-16">
+    <main className="grid min-h-dvh place-items-center bg-gradient-to-br from-sidebar via-topbar to-petrol px-4 py-10">
+      <div className="grid w-full max-w-4xl overflow-hidden rounded-2xl bg-white shadow-2xl animate-sheet-in md:grid-cols-2">
+        {/* Panel petróleo con recorte curvo y esferas 3D */}
+        <section className="relative overflow-hidden rounded-b-[3rem] bg-gradient-to-br from-sidebar via-topbar to-petrol px-8 pb-40 pt-10 text-white md:rounded-b-none md:rounded-r-[4rem] md:px-12 md:pb-12 md:pt-16">
           <div className="relative z-10">
-            <h1 className="text-3xl font-extrabold tracking-wide">BIENVENIDO</h1>
-            <p className="mt-1 text-sm font-bold uppercase tracking-wider text-sky-100">KOBO POS · Cobro digital CoDi</p>
-            <p className="mt-4 max-w-xs text-xs leading-relaxed text-sky-100/85">
-              Sistema de punto de venta con escaneo rápido por cámara y cobro instantáneo mediante códigos QR CoDi.
+            <h1 className="text-3xl font-extrabold uppercase tracking-[0.04em] text-white">Bienvenido</h1>
+            <p className="mt-1 text-xs font-bold uppercase tracking-[0.08em] text-mint">KOBO POS · Cobro digital CoDi</p>
+            <p className="mt-4 max-w-xs text-xs leading-relaxed text-slate-200/85">
+              Punto de venta con escaneo por cámara y cobro instantáneo mediante códigos QR CoDi.
             </p>
           </div>
           <span className="orb pointer-events-none absolute -bottom-20 -left-16 h-56 w-56" aria-hidden="true" />
-          <span className="orb pointer-events-none absolute -bottom-10 left-36 h-28 w-28 opacity-90" aria-hidden="true" />
-          <span className="orb pointer-events-none absolute bottom-24 left-24 h-10 w-10 opacity-80" aria-hidden="true" />
+          <span className="orb pointer-events-none absolute -bottom-10 left-1/2 h-28 w-28 opacity-90" aria-hidden="true" />
+          <span className="orb pointer-events-none absolute bottom-28 left-28 h-10 w-10 opacity-80" aria-hidden="true" />
         </section>
 
         {/* Formulario */}
@@ -51,11 +51,11 @@ export default function LoginScreen({ onSignIn, notice }) {
           <span className="orb pointer-events-none absolute -bottom-12 -right-12 h-32 w-32 opacity-90" aria-hidden="true" />
           <div className="relative z-10">
             <h2 className="text-2xl font-bold text-ink">Iniciar sesión</h2>
-            <p className="mb-6 text-xs text-slate-400">Acceso exclusivo para cajeros autorizados.</p>
+            <p className="mb-6 text-xs text-subtle">Acceso exclusivo para cajeros autorizados.</p>
 
             <form onSubmit={submit} className="space-y-4" noValidate>
               {notice && (
-                <p className="flex gap-2 rounded-xl bg-amber-50 p-3 text-xs font-medium text-amber-700" role="status">
+                <p className="flex gap-2 rounded-lg bg-coral/10 p-3 text-xs font-medium text-coral" role="status">
                   <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> {notice}
                 </p>
               )}
@@ -91,14 +91,14 @@ export default function LoginScreen({ onSignIn, notice }) {
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-pressed={showPassword}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-bold text-[#0066CC] hover:bg-sky-50"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-petrol hover:bg-mint/10"
                 >
-                  {showPassword ? 'OCULTAR' : 'MOSTRAR'}
+                  {showPassword ? 'Ocultar' : 'Mostrar'}
                 </button>
               </label>
 
               {error && (
-                <p className="flex gap-2 rounded-xl bg-red-50 p-3 text-xs font-medium text-red-600" role="alert">
+                <p className="flex gap-2 rounded-lg bg-coral/10 p-3 text-xs font-medium text-coral" role="alert">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> {error}
                 </p>
               )}
@@ -106,9 +106,9 @@ export default function LoginScreen({ onSignIn, notice }) {
               <button
                 type="submit"
                 disabled={loading}
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#00478F] font-semibold text-white shadow-md transition hover:bg-[#003670] disabled:cursor-not-allowed disabled:opacity-70"
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-petrol text-xs font-bold uppercase tracking-wider text-white shadow-sm transition hover:bg-petrol-deep disabled:cursor-not-allowed disabled:opacity-70"
               >
-                {loading && <Loader2 className="h-5 w-5 animate-spin" />}
+                {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                 {loading ? 'Entrando…' : 'Iniciar sesión'}
               </button>
             </form>
