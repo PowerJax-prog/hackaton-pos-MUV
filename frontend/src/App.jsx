@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, ShoppingBag } from 'lucide-react'
+import { AlertCircle, CheckCircle2, LayoutGrid, MonitorSmartphone, ScanBarcode, ShoppingBag, ShoppingCart, X } from 'lucide-react'
 import AppHeader from './components/AppHeader'
 import Cart from './components/Cart'
 import ManualCodeEntry from './components/ManualCodeEntry'
@@ -28,23 +28,11 @@ import { cartCount, cartTotalCents, formatCents, normalizeText } from './utils/f
 
 const MAX_RECENT = 6
 const MAX_QUANTITY = 99 // contrato §2.3: quantity de 1 a 99 por línea
-const DESKTOP_QUERY = '(min-width: 1024px)'
 // 409 PAYMENT_PENDING_RECONCILIATION / PAYMENT_IN_PROGRESS o 503: no se reintenta en automático (§2.4, regla 6).
 const UNCERTAIN_MESSAGE =
   'El banco aún no confirma si se generó el QR. Para evitar un cobro duplicado no se creará otro: verifica el estado en unos segundos o crea una venta nueva.'
 // Con un QR vigente el carrito queda bloqueado: si se edita, el cliente podría pagar la venta vieja y la nueva.
 const LOCKED_MESSAGE = 'Hay un cobro CoDi activo. Cancela la venta pendiente para modificar el ticket.'
-
-function useIsDesktop() {
-  const [match, setMatch] = useState(() => window.matchMedia(DESKTOP_QUERY).matches)
-  useEffect(() => {
-    const mq = window.matchMedia(DESKTOP_QUERY)
-    const onChange = (e) => setMatch(e.matches)
-    mq.addEventListener('change', onChange)
-    return () => mq.removeEventListener('change', onChange)
-  }, [])
-  return match
-}
 
 function Toast({ toast }) {
   if (!toast) return null
@@ -53,11 +41,11 @@ function Toast({ toast }) {
     <div className="pointer-events-none fixed inset-x-0 top-5 z-[60] flex justify-center px-4" role="status" aria-live="polite">
       <div
         key={toast.id}
-        className={`flex items-center gap-2.5 rounded-2xl bg-card px-4 py-3 text-sm font-semibold shadow-2xl ring-1 ring-white/10 animate-sheet-in ${
-          ok ? 'text-white' : 'text-danger'
+        className={`flex items-center gap-2.5 rounded-xl bg-white px-4 py-3 text-sm font-semibold shadow-xl shadow-sky-900/10 ring-1 animate-sheet-in ${
+          ok ? 'text-ink ring-sky-100' : 'text-red-600 ring-red-200'
         }`}
       >
-        {ok ? <CheckCircle2 className="h-5 w-5 text-success" /> : <AlertCircle className="h-5 w-5" />}
+        {ok ? <CheckCircle2 className="h-5 w-5 text-cerulean" /> : <AlertCircle className="h-5 w-5" />}
         {toast.message}
       </div>
     </div>
@@ -76,8 +64,7 @@ export default function App({ userEmail = null, onSignOut }) {
   const [category, setCategory] = useState(ALL_CATEGORIES)
   const [recent, setRecent] = useState([]) // productos reales vistos en la sesión (acceso rápido en producción)
   const [orderNumber, setOrderNumber] = useState(() => restored?.orderNumber ?? 1)
-  const [ticketOpen, setTicketOpen] = useState(false) // hoja del ticket en móvil
-  const isDesktop = useIsDesktop()
+  const [menuOpen, setMenuOpen] = useState(false) // sidebar en móvil
   const health = useApiHealth() // GET /api/health real, compartido por sidebar y header
 
   const [checkoutLoading, setCheckoutLoading] = useState(false)
@@ -411,89 +398,160 @@ export default function App({ userEmail = null, onSignOut }) {
     setItems([])
     setCustomerName('')
     setCheckoutIssue(null)
-    setTicketOpen(false)
+    setMenuOpen(false)
     setOrderNumber((n) => n + 1)
   }
 
   const count = cartCount(items)
   const totalCents = cartTotalCents(items)
 
+  const codiState = checkoutLoading ? 'GENERANDO' : qrActive ? 'EN PAGO' : receipt ? 'PAGADO' : 'LISTO'
+  const metrics = [
+    { label: 'Artículos', value: count, bg: 'bg-[#0066CC]' },
+    { label: 'Subtotal', value: formatCents(totalCents), bg: 'bg-[#0284C7]' },
+    { label: 'Estado CoDi', value: codiState, bg: 'bg-[#1D4ED8]' },
+    { label: 'Orden actual', value: `#${String(orderNumber).padStart(3, '0')}`, bg: 'bg-[#00478F]' },
+  ]
+  const navItems = [
+    { label: 'Caja', icon: ShoppingCart, href: '#top', active: true },
+    { label: 'Escáner', icon: ScanBarcode, href: '#scanner' },
+    { label: 'Productos', icon: LayoutGrid, href: '#catalog' },
+  ]
+
   return (
-    <div id="top" className="h-dvh overflow-hidden bg-bg lg:flex">
+    <div id="top" className="min-h-dvh bg-bg">
       <Toast toast={toast} />
 
-      {/* Izquierda: área de venta */}
-      <main className="h-full min-w-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-5xl space-y-5 p-4 pb-32 sm:p-6 sm:pb-32 lg:p-8">
-          <AppHeader
-            health={health}
-            userEmail={userEmail}
-            onSignOut={onSignOut}
-            search={<ManualCodeEntry value={query} onChange={setQuery} onSubmit={handleSearchSubmit} loading={lookupLoading} />}
-          />
-          <ScannerCard
-            onProductScanned={handleProductScanned}
-            onUnknownCode={handleUnknownCode}
-            unknownCode={unknownCode}
-            onDismissUnknown={() => setUnknownCode(null)}
-            paused={qrActive || showPayment}
-            category={category}
-            onCategoryChange={setCategory}
-          />
-          <QuickCatalog products={catalog} cartQty={cartQty} query={query} category={category} onAdd={addProduct} />
-        </div>
-      </main>
+      <AppHeader
+        health={health}
+        userEmail={userEmail}
+        onSignOut={onSignOut}
+        onToggleMenu={() => setMenuOpen(true)}
+        search={<ManualCodeEntry value={query} onChange={setQuery} onSubmit={handleSearchSubmit} loading={lookupLoading} />}
+      />
 
-      {/* Barra inferior fija en móvil: abre el ticket */}
-      <div className="fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:hidden" inert={ticketOpen}>
-        <div className="mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl bg-card px-4 py-3 shadow-2xl ring-1 ring-white/10">
-          <div className="min-w-0">
-            <p className="num truncate text-sm text-muted">
-              {count} {count === 1 ? 'producto' : 'productos'}
+      <div className="flex">
+        {/* Sidebar: fijo en escritorio, panel deslizable en móvil */}
+        {menuOpen && (
+          <div className="fixed inset-0 z-40 bg-[#072540]/50 backdrop-blur-sm animate-fade-in lg:hidden" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+        )}
+        <aside
+          className={`fixed inset-y-0 left-0 z-50 flex w-52 flex-col bg-sidebar text-slate-200 transition-transform duration-300 ease-out lg:sticky lg:top-16 lg:z-auto lg:h-[calc(100dvh-4rem)] lg:translate-x-0 lg:transition-none ${
+            menuOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
+          aria-label="Navegación"
+        >
+          <div className="flex items-center justify-between px-4 py-4 lg:hidden">
+            <p className="text-base font-extrabold tracking-wider text-white">
+              KOBO<span className="text-sky">POS</span>
             </p>
-            <p className="num text-xl font-bold text-white">{formatCents(totalCents)}</p>
+            <button
+              type="button"
+              onClick={() => setMenuOpen(false)}
+              aria-label="Cerrar menú"
+              className="grid h-8 w-8 place-items-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button type="button" onClick={() => setTicketOpen(true)} className="btn-primary h-12 shrink-0">
-            <ShoppingBag className="h-5 w-5" /> {count > 0 ? 'Ver ticket y cobrar' : 'Ver ticket'}
-          </button>
-        </div>
+          <nav className="flex-1 divide-y divide-sidebar-line border-y border-sidebar-line lg:border-t-0">
+            {navItems.map(({ label, icon: Icon, href, active }) => (
+              <a
+                key={label}
+                href={href}
+                onClick={() => setMenuOpen(false)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex items-center gap-3 px-5 py-3.5 text-sm font-semibold transition-colors ${
+                  active ? 'border-l-4 border-sky bg-white/[0.06] pl-4 text-sky' : 'text-slate-300 hover:bg-white/[0.04] hover:text-white'
+                }`}
+              >
+                <Icon className={`h-5 w-5 ${active ? 'text-sky' : 'text-sky-soft/80'}`} aria-hidden="true" /> {label}
+              </a>
+            ))}
+          </nav>
+          <div className="border-t border-sidebar-line px-5 py-4">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-sky-soft">Terminal</p>
+            <p className="mt-2 flex items-center gap-2 text-sm font-semibold text-white">
+              <MonitorSmartphone className="h-4 w-4 text-sky-soft" aria-hidden="true" /> Caja 01
+            </p>
+            <p className="mt-1 flex items-center gap-2 text-xs text-slate-300">
+              <span className="h-2 w-2 rounded-full bg-online" aria-hidden="true" /> CoDi Activo
+            </p>
+          </div>
+        </aside>
+
+        {/* Área central de trabajo */}
+        <main className="min-w-0 flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-8">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[#0B3359]/60">Caja / Nueva venta</p>
+
+          <section aria-label="Resumen de la venta" className="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4">
+            {metrics.map((m) => (
+              <div key={m.label} className={`rounded-xl px-4 py-4 text-center text-white shadow-sm ${m.bg}`}>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-white/80">{m.label}</p>
+                <p className="num mt-1 truncate text-2xl font-extrabold" aria-live="polite">
+                  {m.value}
+                </p>
+              </div>
+            ))}
+          </section>
+
+          <div className="mt-5 grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+            <div className="space-y-5 lg:col-span-7">
+              <ScannerCard
+                onProductScanned={handleProductScanned}
+                onUnknownCode={handleUnknownCode}
+                unknownCode={unknownCode}
+                onDismissUnknown={() => setUnknownCode(null)}
+                paused={qrActive || showPayment}
+              />
+              <QuickCatalog
+                products={catalog}
+                cartQty={cartQty}
+                query={query}
+                category={category}
+                onCategoryChange={setCategory}
+                onAdd={addProduct}
+              />
+            </div>
+
+            <div className="lg:col-span-5">
+              <Cart
+                items={items}
+                orderNumber={orderNumber}
+                customerName={customerName}
+                onCustomerNameChange={setCustomerName}
+                onIncrement={increment}
+                onDecrement={decrement}
+                onRemove={remove}
+                onClear={clearCart}
+                onCheckout={handleCheckout}
+                onVerifyPayment={handleCheckout}
+                onRestartSale={handleRestartSale}
+                onCancelPending={handleCancelPending}
+                qrActive={qrActive}
+                serverWaking={health.status === 'waking'}
+                checkoutLoading={checkoutLoading}
+                checkoutIssue={checkoutIssue}
+              />
+            </div>
+          </div>
+        </main>
       </div>
 
-      {/* Derecha: ticket / checkout (hoja inferior en móvil) */}
-      {ticketOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-[#0e0d18]/70 backdrop-blur-sm animate-fade-in lg:hidden"
-          onClick={() => setTicketOpen(false)}
-          aria-hidden="true"
-        />
-      )}
-      <aside
-        className={`fixed inset-x-0 bottom-0 z-50 h-[90dvh] rounded-t-3xl bg-ticket shadow-2xl transition-transform duration-300 ease-out lg:static lg:z-auto lg:h-dvh lg:w-[390px] lg:shrink-0 lg:translate-y-0 lg:rounded-none lg:border-l lg:border-white/[0.06] lg:shadow-none lg:transition-none ${
-          ticketOpen ? 'translate-y-0' : 'translate-y-full'
-        }`}
-        aria-label="Ticket de compra"
-        inert={!ticketOpen && !isDesktop}
-      >
-        <Cart
-          items={items}
-          orderNumber={orderNumber}
-          customerName={customerName}
-          onCustomerNameChange={setCustomerName}
-          onIncrement={increment}
-          onDecrement={decrement}
-          onRemove={remove}
-          onClear={clearCart}
-          onCheckout={handleCheckout}
-          onVerifyPayment={handleCheckout}
-          onRestartSale={handleRestartSale}
-          onCancelPending={handleCancelPending}
-          qrActive={qrActive}
-          serverWaking={health.status === 'waking'}
-          onCollapse={() => setTicketOpen(false)}
-          checkoutLoading={checkoutLoading}
-          checkoutIssue={checkoutIssue}
-        />
-      </aside>
+      {/* Barra inferior en móvil: total y acceso directo al ticket */}
+      <div className="fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 lg:hidden">
+        <div className="mx-auto flex max-w-xl items-center justify-between gap-3 rounded-2xl bg-topbar px-4 py-3 text-white shadow-2xl shadow-sky-900/30">
+          <div className="min-w-0">
+            <p className="num truncate text-xs text-slate-300">
+              {count} {count === 1 ? 'producto' : 'productos'}
+            </p>
+            <p className="num text-xl font-extrabold">{formatCents(totalCents)}</p>
+          </div>
+          <a href="#ticket" className="btn-primary h-12 shrink-0 bg-[#0066CC] hover:bg-[#00478F]">
+            <ShoppingBag className="h-5 w-5" /> {count > 0 ? 'Ver ticket y cobrar' : 'Ver ticket'}
+          </a>
+        </div>
+      </div>
 
       <PaymentQRModal
         key={pending?.sale?.id ?? 'sin-venta'}

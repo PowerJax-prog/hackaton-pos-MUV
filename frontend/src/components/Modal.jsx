@@ -26,7 +26,7 @@ export default function Modal({ open, onClose, labelledBy, children }) {
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-[#0e0d18]/75 backdrop-blur-sm animate-fade-in sm:items-center sm:p-6"
+      className="fixed inset-0 z-[70] flex items-end justify-center bg-[#072540]/60 backdrop-blur-sm animate-fade-in sm:items-center sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && onClose) onClose()
       }}
@@ -37,7 +37,7 @@ export default function Modal({ open, onClose, labelledBy, children }) {
         aria-modal="true"
         aria-labelledby={labelledBy}
         tabIndex={-1}
-        className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border border-white/10 bg-card text-white shadow-2xl outline-none animate-sheet-in sm:max-w-md sm:rounded-3xl"
+        className="max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl border border-sky-100 bg-white text-ink shadow-2xl outline-none animate-sheet-in sm:max-w-md sm:rounded-3xl"
       >
         {children}
       </div>

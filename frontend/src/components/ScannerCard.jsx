@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { Lock, PackagePlus, ScanBarcode, X } from 'lucide-react'
-import { CATEGORY_TABS } from '../utils/categories'
 
 /**
- * Tarjeta de cámara + filtros de categoría.
+ * Tarjeta del escáner de cámara (los filtros de categoría viven en QuickCatalog).
  *
  * ── INTEGRACIÓN DEL ESCÁNER DE MARTÍN (rama feature/productos-scanner) ─────────────────────────────
  * 1. Importar arriba:   import BarcodeScanner from './BarcodeScanner'
@@ -36,18 +35,18 @@ function UnknownCodeNotice({ code, onDismiss, onSaved }) {
     )
   }
   return (
-    <div role="alert" className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-cat-grocery/10 p-3.5 text-sm text-cat-grocery animate-fade-in">
+    <div role="alert" className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-800 animate-fade-in">
       <p className="min-w-0 flex-1">
-        El código <span className="num font-semibold">{code}</span> no está registrado.
-        {!QuickForm && <span className="block text-muted">El alta rápida se habilitará al integrar el formulario de productos.</span>}
+        El código <span className="num font-bold">{code}</span> no está registrado.
+        {!QuickForm && <span className="block text-xs text-amber-700/80">El alta rápida se habilitará al integrar el formulario de productos.</span>}
       </p>
       <div className="flex shrink-0 gap-2">
         {QuickForm && (
-          <button type="button" onClick={() => setRegistering(true)} className="btn-soft h-10 text-cat-grocery">
+          <button type="button" onClick={() => setRegistering(true)} className="btn-soft h-10 bg-white text-brand">
             <PackagePlus className="h-4 w-4" /> Registrar producto
           </button>
         )}
-        <button type="button" onClick={onDismiss} aria-label="Descartar aviso" className="btn-soft h-10 w-10 px-0">
+        <button type="button" onClick={onDismiss} aria-label="Descartar aviso" className="btn-soft h-10 w-10 bg-white px-0">
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -61,26 +60,31 @@ export default function ScannerCard({
   unknownCode = null,
   onDismissUnknown,
   paused = false,
-  category,
-  onCategoryChange,
 }) {
   const scanner = null
   void onUnknownCode
 
   return (
-    <section id="scanner" aria-label="Cámara y categorías" className="rounded-2xl bg-card p-4 shadow-card">
-      <div className="relative min-h-56 rounded-xl bg-bg">
+    <section id="scanner" aria-labelledby="scanner-title" className="scroll-mt-24 rounded-2xl border border-sky-100 bg-white p-5 shadow-sm">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h2 id="scanner-title" className="flex items-center gap-2 text-base font-bold text-brand">
+          <ScanBarcode className="h-5 w-5" aria-hidden="true" /> Escáner de Código
+        </h2>
+        <span className="text-[11px] font-bold uppercase tracking-wider text-ink/40">Cámara</span>
+      </div>
+
+      <div className="relative min-h-56 overflow-hidden rounded-xl border-2 border-dashed border-sky-200 bg-[#F5F9FE]">
         {scanner ?? (
-          <div className="flex min-h-56 flex-col items-center justify-center gap-2 px-4 text-center">
-            <span className="grid h-11 w-11 place-items-center rounded-2xl bg-success/15 text-success">
-              <ScanBarcode className="h-6 w-6" aria-hidden="true" />
+          <div className="flex min-h-56 flex-col items-center justify-center gap-3 px-4 text-center">
+            <span className="grid h-14 w-14 place-items-center rounded-2xl bg-sky-100 text-brand">
+              <ScanBarcode className="h-7 w-7" aria-hidden="true" />
             </span>
             <p className="text-sm font-medium text-muted">Coloca el código de barras frente a la cámara</p>
           </div>
         )}
         {paused && (
-          <div className="absolute inset-0 grid place-items-center rounded-xl bg-bg/85 px-4 text-center backdrop-blur-sm animate-fade-in">
-            <p className="flex items-center gap-2 text-sm font-semibold text-price">
+          <div className="absolute inset-0 grid place-items-center bg-white/85 px-4 text-center backdrop-blur-sm animate-fade-in">
+            <p className="flex items-center gap-2 rounded-full bg-sky-50 px-4 py-2 text-sm font-semibold text-brand ring-1 ring-sky-200">
               <Lock className="h-4 w-4" aria-hidden="true" /> Escáner en pausa: hay un cobro CoDi activo
             </p>
           </div>
@@ -98,26 +102,6 @@ export default function ScannerCard({
           }}
         />
       )}
-
-      <div className="mt-4 flex gap-2 overflow-x-auto pb-0.5" role="tablist" aria-label="Filtrar por categoría">
-        {CATEGORY_TABS.map((c) => {
-          const active = c === category
-          return (
-            <button
-              key={c}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => onCategoryChange(c)}
-              className={`h-10 shrink-0 rounded-full px-5 text-sm font-semibold transition-all duration-200 active:scale-[0.96] ${
-                active ? 'bg-primary text-white shadow-lg shadow-blue-500/25' : 'bg-white/[0.06] text-muted hover:bg-white/[0.12] hover:text-white'
-              }`}
-            >
-              {c}
-            </button>
-          )
-        })}
-      </div>
     </section>
   )
 }
