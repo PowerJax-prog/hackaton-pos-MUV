@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Clock, Loader2, ShieldCheck, Smartphone, X } from 'lucide-react'
 import Modal from './Modal'
-import { getSale, isExpired, isPaid } from '../services/api'
+import { getSale, isAuthError, isExpired, isPaid } from '../services/api'
 import { formatCents } from '../utils/format'
 import useQrImage from '../hooks/useQrImage'
 
 const POLL_MS = 3000
+const POLL_TIMEOUT_MS = 10_000 // límite por consulta: una petición colgada no detiene el sondeo
+// Pago tardío (contrato §3.1: expired → paid): tras vencer se sigue consultando un rato antes de darlo por perdido.
+const LATE_GRACE_MS = 45_000
+const LATE_POLL_MS = 5000
 
 function useCountdown(expiresAt, active) {
   const [now, setNow] = useState(() => Date.now())
@@ -22,11 +26,15 @@ function useCountdown(expiresAt, active) {
 
 /**
  * Muestra el QR CoDi y consulta GET /api/sales/:id cada 3 s mientras la venta esté `pending`.
- * Se detiene en `paid` o `expired`. Solo llama a onPaid cuando el backend reporta la venta como pagada.
+ * - `paid`: confirma y llama a onPaid (solo con la confirmación del backend).
+ * - `expired`: sigue consultando LATE_GRACE_MS por si llega un pago tardío; después, `failed`.
+ * - 401/403/404: error terminal (sin reintentos infinitos). Errores de red/5xx: se sigue intentando.
+ * - Al volver a la pestaña o recuperar la red se consulta de inmediato.
  */
 export default function PaymentQRModal({ open, sale, payment, onPaid, onCancel }) {
-  const [status, setStatus] = useState('waiting') // waiting | paid | failed
+  const [status, setStatus] = useState('waiting') // waiting | late | paid | failed | blocked
   const [connectionIssue, setConnectionIssue] = useState(false)
+  const [blockedMessage, setBlockedMessage] = useState(null)
   const onPaidRef = useRef(onPaid)
   useEffect(() => {
     onPaidRef.current = onPaid
@@ -40,10 +48,19 @@ export default function PaymentQRModal({ open, sale, payment, onPaid, onCancel }
     const controller = new AbortController()
     let timer
     let stopped = false
+    let inFlight = false
+    let expiredAt = null
+
+    const schedule = (ms) => {
+      clearTimeout(timer)
+      if (!stopped) timer = setTimeout(poll, ms)
+    }
 
     const poll = async () => {
+      if (stopped || inFlight) return
+      inFlight = true
       try {
-        const current = await getSale(saleId, { signal: controller.signal })
+        const current = await getSale(saleId, { signal: controller.signal, timeoutMs: POLL_TIMEOUT_MS })
         if (stopped) return
         setConnectionIssue(false)
         if (isPaid(current)) {
@@ -54,22 +71,52 @@ export default function PaymentQRModal({ open, sale, payment, onPaid, onCancel }
           return
         }
         if (isExpired(current)) {
-          stopped = true
-          setStatus('failed')
+          expiredAt ??= Date.now()
+          if (Date.now() - expiredAt >= LATE_GRACE_MS) {
+            stopped = true
+            setStatus('failed')
+            return
+          }
+          setStatus('late')
+          schedule(LATE_POLL_MS)
           return
         }
+        setStatus('waiting')
       } catch (err) {
         if (err?.name === 'AbortError' || stopped) return
-        setConnectionIssue(true) // Seguimos intentando: el pago puede llegar igual.
+        if (isAuthError(err) || err?.status === 404) {
+          // Sin sesión/permiso o venta inexistente: reintentar no sirve. La venta queda respaldada.
+          stopped = true
+          setBlockedMessage(
+            err.status === 404 ? 'No se encontró la venta en el servidor.' : err.message || 'No se pudo verificar el pago.',
+          )
+          setStatus('blocked')
+          return
+        }
+        setConnectionIssue(true) // Red, timeout o 5xx: seguimos intentando; el pago puede llegar igual.
+      } finally {
+        inFlight = false
       }
-      timer = setTimeout(poll, POLL_MS)
+      schedule(expiredAt ? LATE_POLL_MS : POLL_MS)
     }
 
-    timer = setTimeout(poll, POLL_MS)
+    // El celular congela los temporizadores en segundo plano: al volver se consulta de inmediato.
+    const pollNow = () => {
+      if (document.visibilityState === 'visible' && !stopped && !inFlight) {
+        clearTimeout(timer)
+        poll()
+      }
+    }
+    document.addEventListener('visibilitychange', pollNow)
+    window.addEventListener('online', pollNow)
+
+    poll() // primera consulta inmediata (p. ej. al recuperar la venta tras recargar)
     return () => {
       stopped = true
       controller.abort()
       clearTimeout(timer)
+      document.removeEventListener('visibilitychange', pollNow)
+      window.removeEventListener('online', pollNow)
     }
   }, [open, saleId])
 
@@ -153,6 +200,18 @@ export default function PaymentQRModal({ open, sale, payment, onPaid, onCancel }
           {status === 'paid' && (
             <div className="flex items-center gap-2.5 rounded-2xl bg-success/15 px-4 py-3 text-sm font-semibold text-success animate-fade-in">
               <CheckCircle2 className="h-5 w-5" /> Pago confirmado por el banco
+            </div>
+          )}
+          {status === 'late' && (
+            <div className="flex items-center gap-2.5 rounded-2xl bg-cat-grocery/10 px-4 py-3 text-sm font-semibold text-cat-grocery">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+              El QR venció. Verificando si llegó un pago de último momento…
+            </div>
+          )}
+          {status === 'blocked' && (
+            <div className="flex items-start gap-2.5 rounded-2xl bg-danger/10 px-4 py-3 text-sm text-danger" role="alert">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>{blockedMessage} El cobro sigue guardado en el ticket; verifica antes de cobrar de nuevo.</p>
             </div>
           )}
           {status === 'failed' && (

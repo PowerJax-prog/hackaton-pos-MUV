@@ -9,4 +9,14 @@ export default defineConfig({
     apply: 'serve',
   },
   plugins: [react(), tailwindcss()],
+  build: {
+    rolldownOptions: {
+      output: {
+        // supabase-js va en su propio chunk: el bundle principal queda bajo 500 kB y se cachea por separado.
+        codeSplitting: {
+          groups: [{ name: 'supabase', test: /node_modules.@supabase/ }],
+        },
+      },
+    },
+  },
 })

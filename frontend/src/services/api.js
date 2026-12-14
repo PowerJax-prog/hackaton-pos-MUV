@@ -1,8 +1,20 @@
 // Cliente HTTP del POS según docs/api-contract.md (v0.2).
 // VITE_API_URL ya incluye "/api"; las rutas NO lo repiten.
-// Solo variables públicas: nunca colocar claves de pey/Supabase en el frontend.
+// Solo variables públicas: nunca colocar claves de pey/Supabase privilegiadas en el frontend.
 // Dinero: la API y todo el estado del frontend usan enteros en centavos; se convierte a pesos solo al mostrar.
-const BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:3000/api').replace(/\/+$/, '')
+// Autenticación: cada petición lleva `Authorization: Bearer <access_token>` de Supabase (docs/auth-setup.md §4).
+import { API_URL } from './config'
+import { expireSession, getAccessToken } from './supabase'
+
+/**
+ * Tiempo máximo por petición. Render Free puede tardar hasta ~60 s en despertar tras 15 min
+ * de inactividad, así que el límite general lo cubre con margen.
+ */
+export const REQUEST_TIMEOUT_MS = 75_000
+
+/** Límites del contrato para prevalidar antes de enviar (§2.3). */
+export const MAX_SALE_LINES = 50
+export const MAX_SALE_TOTAL_CENTS = 100_000 // PROVISIONAL en el contrato: $1,000.00 MXN
 
 export class ApiError extends Error {
   constructor(message, { status = 0, code = null, details = null } = {}) {
@@ -32,32 +44,74 @@ const CODE_MESSAGES = {
   PAYMENT_PROVIDER_ERROR: 'El proveedor de pagos rechazó el cobro. Puedes intentarlo de nuevo.',
   PAYMENT_PROVIDER_UNAVAILABLE:
     'No se pudo confirmar si se generó el QR. Espera unos segundos antes de reintentar; no se creará un cobro duplicado.',
+  PAYMENT_STATE_CONFLICT: 'El estado del cobro cambió. Verifica el estado de la venta.',
+  UNAUTHENTICATED: 'Tu sesión venció. Inicia sesión de nuevo.',
+  FORBIDDEN: 'Tu usuario no tiene acceso a la caja.',
+  AUTH_NOT_CONFIGURED: 'El servidor aún no tiene configurado el inicio de sesión.',
+  AUTH_UNAVAILABLE: 'El servicio de inicio de sesión no responde. Intenta de nuevo en unos segundos.',
+  TIMEOUT: 'El servidor tardó demasiado en responder. Intenta de nuevo; no se duplicará el cobro.',
+  CONFIG_ERROR: 'Falta configurar VITE_API_URL en el despliegue.',
 }
 
-async function request(path, { method = 'GET', signal } = {}, body) {
+/** Une la señal externa (opcional) con un límite de tiempo propio. */
+function withTimeout(external, ms) {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, ms)
+  const forward = () => controller.abort()
+  if (external?.aborted) controller.abort()
+  else external?.addEventListener('abort', forward, { once: true })
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    done: () => {
+      clearTimeout(timer)
+      external?.removeEventListener('abort', forward)
+    },
+  }
+}
+
+async function request(path, { method = 'GET', signal, timeoutMs = REQUEST_TIMEOUT_MS } = {}, body) {
+  if (!API_URL) throw new ApiError(CODE_MESSAGES.CONFIG_ERROR, { code: 'CONFIG_ERROR' })
+
+  const token = await getAccessToken()
+  if (!token) {
+    await expireSession()
+    throw new ApiError(CODE_MESSAGES.UNAUTHENTICATED, { status: 401, code: 'UNAUTHENTICATED' })
+  }
+
+  const limit = withTimeout(signal, timeoutMs)
   let res
+  let text
   try {
-    res = await fetch(`${BASE_URL}${path}`, {
+    res = await fetch(`${API_URL}${path}`, {
       method,
-      signal,
+      signal: limit.signal,
       headers: {
         Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
+    text = await res.text()
   } catch (err) {
+    if (limit.timedOut()) throw new ApiError(CODE_MESSAGES.TIMEOUT, { code: 'TIMEOUT' })
     if (err?.name === 'AbortError') throw err
-    throw new ApiError('No se pudo conectar con el servidor. Revisa tu conexión.')
+    throw new ApiError('No se pudo conectar con el servidor. Revisa tu conexión.', { code: 'NETWORK_ERROR' })
+  } finally {
+    limit.done()
   }
 
-  const text = await res.text()
   let data = null
   if (text) {
     try {
       data = JSON.parse(text)
     } catch {
-      data = null
+      data = null // p. ej. página HTML de Render (502/503) mientras despierta el servicio
     }
   }
 
@@ -66,11 +120,29 @@ async function request(path, { method = 'GET', signal } = {}, body) {
     const err = data?.error
     const code = typeof err === 'object' && err ? err.code ?? null : null
     const serverMsg = typeof err === 'object' && err ? err.message : typeof err === 'string' ? err : null
+
+    if (res.status === 401) {
+      // Token inválido o vencido: cerrar sesión; la app vuelve al login.
+      await expireSession()
+      throw new ApiError(CODE_MESSAGES.UNAUTHENTICATED, { status: 401, code: code ?? 'UNAUTHENTICATED' })
+    }
+    if (res.status === 403) {
+      throw new ApiError(CODE_MESSAGES.FORBIDDEN, { status: 403, code: code ?? 'FORBIDDEN' })
+    }
+    if (res.status === 429) {
+      const wait = Number(res.headers.get('Retry-After'))
+      const msg = Number.isFinite(wait) && wait > 0 ? `Demasiadas solicitudes. Espera ${Math.ceil(wait)} s.` : null
+      throw new ApiError(msg || serverMsg || CODE_MESSAGES.RATE_LIMITED, { status: 429, code: code ?? 'RATE_LIMITED' })
+    }
+
     const fallback = CODE_MESSAGES[code] ?? (res.status >= 500 ? CODE_MESSAGES.INTERNAL_ERROR : `Error ${res.status}`)
     throw new ApiError(serverMsg || fallback, { status: res.status, code, details: err?.details ?? null })
   }
   return data
 }
+
+/** Errores de sesión/permiso: no tiene sentido reintentar en automático. */
+export const isAuthError = (err) => err?.status === 401 || err?.status === 403
 
 /* ---------- Conversión de dinero ---------- */
 
@@ -200,7 +272,7 @@ export async function requestCodiPayment(saleId) {
   return normalizePayment(await request(`/sales/${encodeURIComponent(saleId)}/payment`, { method: 'POST' }))
 }
 
-/** GET /sales/:id — sondeo de estado desde la caja. */
-export async function getSale(saleId, { signal } = {}) {
-  return normalizeSale(await request(`/sales/${encodeURIComponent(saleId)}`, { signal }))
+/** GET /sales/:id — sondeo de estado desde la caja. `timeoutMs` permite un límite más corto en el sondeo. */
+export async function getSale(saleId, { signal, timeoutMs } = {}) {
+  return normalizeSale(await request(`/sales/${encodeURIComponent(saleId)}`, { signal, timeoutMs }))
 }

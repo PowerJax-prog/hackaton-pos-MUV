@@ -1,4 +1,5 @@
-import { AlertTriangle, ChevronDown, Loader2, Minus, Plus, QrCode, RefreshCw, ShoppingBag, Trash2 } from 'lucide-react'
+import { useState } from 'react'
+import { AlertTriangle, ChevronDown, Loader2, Lock, Minus, Plus, QrCode, RefreshCw, ShoppingBag, Trash2 } from 'lucide-react'
 import { cartTotalCents, formatCents } from '../utils/format'
 
 function RoundButton({ onClick, disabled, label, danger = false, children }) {
@@ -65,13 +66,20 @@ export default function Cart({
   onCheckout,
   onVerifyPayment,
   onRestartSale,
+  onCancelPending,
   onCollapse,
   checkoutLoading = false,
   checkoutIssue = null,
+  qrActive = false,
+  serverWaking = false,
 }) {
   const total = cartTotalCents(items)
   const isEmpty = items.length === 0
   const blocked = !!checkoutIssue?.uncertain
+  // Con un QR vigente no se puede editar el ticket: evita que el cliente pague una venta vieja y otra nueva.
+  const locked = checkoutLoading || blocked || qrActive
+  const [confirmCancel, setConfirmCancel] = useState(false)
+  const showConfirm = confirmCancel && qrActive
 
   return (
     <section id="ticket" aria-labelledby="ticket-title" className="flex h-full flex-col">
@@ -83,7 +91,7 @@ export default function Cart({
           <p className="num mt-0.5 text-sm text-subtle">Orden #{String(orderNumber).padStart(3, '0')}</p>
         </div>
         <div className="flex items-center gap-1">
-          {!isEmpty && (
+          {!isEmpty && !qrActive && (
             <button
               type="button"
               onClick={onClear}
@@ -138,7 +146,7 @@ export default function Cart({
               <CartItem
                 key={item.id}
                 item={item}
-                locked={checkoutLoading || blocked}
+                locked={locked}
                 onIncrement={() => onIncrement(item.id)}
                 onDecrement={() => onDecrement(item.id)}
                 onRemove={() => onRemove(item.id)}
@@ -169,6 +177,48 @@ export default function Cart({
         <p className="mt-3 flex items-center gap-2 text-sm font-medium text-success">
           <QrCode className="h-4 w-4" aria-hidden="true" /> Pago digital con CoDi
         </p>
+
+        {qrActive && (
+          <div role="status" className="mt-3 rounded-2xl bg-primary/10 p-3.5 text-sm text-price animate-fade-in">
+            <p className="flex gap-2">
+              <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>
+                {showConfirm
+                  ? 'Si el cliente ya escaneó el QR, podría pagarlo hasta que venza. ¿Seguro que quieres cancelar esta venta?'
+                  : 'Cobro CoDi activo: el ticket está bloqueado hasta que se pague, venza o se cancele.'}
+              </span>
+            </p>
+            {showConfirm ? (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setConfirmCancel(false)} disabled={checkoutLoading} className="btn-soft h-10">
+                  No, mantener
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmCancel(false)
+                    onCancelPending?.()
+                  }}
+                  disabled={checkoutLoading}
+                  className="btn-soft h-10 text-danger hover:bg-danger/15"
+                >
+                  {checkoutLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  Sí, cancelar
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmCancel(true)}
+                disabled={checkoutLoading}
+                className="btn-soft mt-3 h-10 w-full text-danger hover:bg-danger/15"
+              >
+                {checkoutLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Cancelar venta pendiente
+              </button>
+            )}
+          </div>
+        )}
 
         {checkoutIssue && (
           <div
@@ -201,7 +251,11 @@ export default function Cart({
         >
           {checkoutLoading && !blocked ? (
             <>
-              <Loader2 className="h-5 w-5 animate-spin" /> Generando cobro…
+              <Loader2 className="h-5 w-5 animate-spin" /> {serverWaking ? 'Despertando servidor…' : 'Generando cobro…'}
+            </>
+          ) : qrActive ? (
+            <>
+              <QrCode className="h-5 w-5" /> Ver QR de cobro · <span className="num">{formatCents(total)}</span>
             </>
           ) : (
             <>

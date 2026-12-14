@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, ShoppingBag } from 'lucide-react'
 import AppHeader from './components/AppHeader'
 import Cart from './components/Cart'
@@ -12,12 +12,16 @@ import {
   createSale,
   getProductByBarcode,
   getSale,
+  isAuthError,
   isExpired,
   isUncertainPaymentError,
   isPaid,
+  MAX_SALE_LINES,
+  MAX_SALE_TOTAL_CENTS,
   normalizeProduct,
   requestCodiPayment,
 } from './services/api'
+import { loadCheckout, saveCheckout } from './utils/checkoutStorage'
 import { ALL_CATEGORIES } from './utils/categories'
 import { DEMO_CATALOG } from './utils/demoCatalog'
 import { cartCount, cartTotalCents, formatCents, normalizeText } from './utils/format'
@@ -28,6 +32,8 @@ const DESKTOP_QUERY = '(min-width: 1024px)'
 // 409 PAYMENT_PENDING_RECONCILIATION / PAYMENT_IN_PROGRESS o 503: no se reintenta en automático (§2.4, regla 6).
 const UNCERTAIN_MESSAGE =
   'El banco aún no confirma si se generó el QR. Para evitar un cobro duplicado no se creará otro: verifica el estado en unos segundos o crea una venta nueva.'
+// Con un QR vigente el carrito queda bloqueado: si se edita, el cliente podría pagar la venta vieja y la nueva.
+const LOCKED_MESSAGE = 'Hay un cobro CoDi activo. Cancela la venta pendiente para modificar el ticket.'
 
 function useIsDesktop() {
   const [match, setMatch] = useState(() => window.matchMedia(DESKTOP_QUERY).matches)
@@ -58,16 +64,18 @@ function Toast({ toast }) {
   )
 }
 
-export default function App() {
-  const [items, setItems] = useState([]) // [{ id, barcode, name, priceCents, quantity }]
+export default function App({ userEmail = null, onSignOut }) {
+  // Respaldo tras F5 / recarga (sessionStorage): carrito y venta pendiente; la venta se verifica con GET /sales/:id.
+  const [restored] = useState(loadCheckout)
+  const [items, setItems] = useState(() => restored?.items ?? []) // [{ id, barcode, name, priceCents, quantity }]
   // Nombre del cliente: solo vive en el frontend para el recibo compartido (la API no lo recibe ni lo devuelve).
-  const [customerName, setCustomerName] = useState('')
+  const [customerName, setCustomerName] = useState(() => restored?.customerName ?? '')
   const [lookupLoading, setLookupLoading] = useState(false)
   const [toast, setToast] = useState(null)
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState(ALL_CATEGORIES)
   const [recent, setRecent] = useState([]) // productos reales vistos en la sesión (acceso rápido en producción)
-  const [orderNumber, setOrderNumber] = useState(1)
+  const [orderNumber, setOrderNumber] = useState(() => restored?.orderNumber ?? 1)
   const [ticketOpen, setTicketOpen] = useState(false) // hoja del ticket en móvil
   const isDesktop = useIsDesktop()
   const health = useApiHealth() // GET /api/health real, compartido por sidebar y header
@@ -76,9 +84,20 @@ export default function App() {
   const [checkoutIssue, setCheckoutIssue] = useState(null) // { message, uncertain }
   // Venta + QR vigentes para el carrito actual; se reutilizan si se cierra y reabre el cobro
   // para no crear ventas ni cobros duplicados.
-  const [pending, setPending] = useState(null) // { sale, payment }
+  const [pending, setPending] = useState(() => restored?.pending ?? null) // { sale, payment }
   const [showPayment, setShowPayment] = useState(false)
   const [receipt, setReceipt] = useState(null)
+  const [unknownCode, setUnknownCode] = useState(null) // código escaneado sin producto registrado
+
+  // QR vigente generado para el carrito: bloquea la edición y el escáner hasta pagar, vencer o cancelar.
+  const qrActive = !!pending?.payment
+  const cartLocked = qrActive || checkoutLoading || !!receipt
+  // Lecturas accidentales del escáner con el modal de pago o el recibo abiertos se ignoran en silencio.
+  const scanIgnored = showPayment || checkoutLoading || !!receipt
+
+  useEffect(() => {
+    saveCheckout({ items, customerName, orderNumber, pending })
+  }, [items, customerName, orderNumber, pending])
 
   const notify = useCallback((message, type = 'success') => {
     setToast({ message, type, id: Date.now() })
@@ -90,15 +109,25 @@ export default function App() {
     return () => clearTimeout(t)
   }, [toast])
 
-  // Cualquier cambio en el carrito invalida la venta pendiente.
-  const mutateCart = useCallback((updater) => {
-    setItems(updater)
-    setPending(null)
-    setCheckoutIssue(null)
-  }, [])
+  // Cualquier cambio en el carrito invalida la venta pendiente (solo posible si aún no hay QR vigente).
+  const mutateCart = useCallback(
+    (updater) => {
+      if (cartLocked) return false
+      setItems(updater)
+      setPending(null)
+      setCheckoutIssue(null)
+      return true
+    },
+    [cartLocked],
+  )
 
   const addProduct = useCallback(
     (product) => {
+      if (cartLocked) {
+        notify(LOCKED_MESSAGE, 'error')
+        return
+      }
+      setUnknownCode(null)
       mutateCart((prev) => {
         const existing = prev.find((it) => it.id === product.id)
         if (existing) {
@@ -111,28 +140,39 @@ export default function App() {
       setRecent((prev) => [product, ...prev.filter((p) => p.id !== product.id)].slice(0, MAX_RECENT))
       notify(`${product.name} agregado`)
     },
-    [mutateCart, notify],
+    [cartLocked, mutateCart, notify],
   )
 
   const lookupAndAdd = useCallback(
     async (barcode) => {
+      if (cartLocked) {
+        notify(LOCKED_MESSAGE, 'error')
+        return false
+      }
       setLookupLoading(true)
       try {
         addProduct(await getProductByBarcode(barcode))
         return true
       } catch (err) {
+        if (err?.code === 'PRODUCT_NOT_FOUND') {
+          // Parece código de barras (sin espacios): se ofrece el alta rápida; si es texto, solo se avisa.
+          if (/^\S+$/.test(barcode) && /\d/.test(barcode)) setUnknownCode(barcode)
+          else notify(`No se encontró «${barcode}» por nombre ni como código.`, 'error')
+          return false
+        }
         notify(err.message || 'No se pudo consultar el producto', 'error')
         return false
       } finally {
         setLookupLoading(false)
       }
     },
-    [addProduct, notify],
+    [cartLocked, addProduct, notify],
   )
 
   // Escáner: acepta un código (string) o el producto que ya consultó el componente de escaneo.
   const handleProductScanned = useCallback(
     (payload) => {
+      if (scanIgnored) return Promise.resolve(false)
       if (typeof payload === 'string' || typeof payload === 'number') return lookupAndAdd(String(payload))
       try {
         addProduct(normalizeProduct(payload))
@@ -142,12 +182,19 @@ export default function App() {
         return Promise.resolve(false)
       }
     },
-    [lookupAndAdd, addProduct, notify],
+    [scanIgnored, lookupAndAdd, addProduct, notify],
   )
 
   const handleUnknownCode = useCallback(
-    (barcode) => notify(`El código ${barcode} no está registrado`, 'error'),
-    [notify],
+    (barcode) => {
+      if (scanIgnored) return
+      if (cartLocked) {
+        notify(LOCKED_MESSAGE, 'error')
+        return
+      }
+      setUnknownCode(String(barcode))
+    },
+    [scanIgnored, cartLocked, notify],
   )
 
   // Acceso rápido: catálogo de prueba en desarrollo, recientes de la sesión en producción.
@@ -206,6 +253,23 @@ export default function App() {
       setShowPayment(true)
       return
     }
+    // Prevalidación de límites del contrato (§2.3) antes de crear la venta.
+    if (!pending?.sale) {
+      if (items.length > MAX_SALE_LINES) {
+        setCheckoutIssue({
+          uncertain: false,
+          message: `El ticket tiene ${items.length} productos distintos; el máximo por venta es ${MAX_SALE_LINES}. Divide la compra en dos ventas.`,
+        })
+        return
+      }
+      if (cartTotalCents(items) > MAX_SALE_TOTAL_CENTS) {
+        setCheckoutIssue({
+          uncertain: false,
+          message: `El total supera el máximo por venta (${formatCents(MAX_SALE_TOTAL_CENTS)}). Divide la compra en dos ventas.`,
+        })
+        return
+      }
+    }
     setCheckoutLoading(true)
     setCheckoutIssue(null)
     let sale = pending?.sale ?? null
@@ -249,6 +313,8 @@ export default function App() {
           // Se informa el error original abajo.
         }
         setCheckoutIssue({ uncertain: false, message: err.message })
+      } else if (isAuthError(err) && err.status === 401) {
+        // La sesión se cerró: el carrito y la venta quedan respaldados y se recuperan al volver a entrar.
       } else if (isUncertainPaymentError(err)) {
         setCheckoutIssue({ uncertain: true, message: UNCERTAIN_MESSAGE })
       } else {
@@ -267,6 +333,68 @@ export default function App() {
     notify('Listo: el siguiente cobro creará una venta nueva')
   }
 
+  // Cancelar una venta con QR vigente (confirmado en el ticket). Antes se verifica que no esté pagada.
+  const handleCancelPending = async () => {
+    const current = pending
+    if (!current || checkoutLoading) return
+    setCheckoutLoading(true)
+    setCheckoutIssue(null)
+    try {
+      const sale = await getSale(current.sale.id)
+      if (isPaid(sale)) {
+        setShowPayment(false)
+        setReceipt(buildReceipt(sale, current.payment))
+        return
+      }
+    } catch (err) {
+      if (err?.status !== 404) {
+        if (!isAuthError(err)) {
+          setCheckoutIssue({
+            uncertain: false,
+            message: 'No se pudo verificar si el cliente ya pagó. Revisa la conexión e intenta cancelar de nuevo.',
+          })
+        }
+        return
+      }
+    } finally {
+      setCheckoutLoading(false)
+    }
+    setPending(null)
+    setShowPayment(false)
+    notify('Venta pendiente cancelada; el ticket se puede editar')
+  }
+
+  // Recuperación tras F5: se consulta el estado real de la venta respaldada (una sola vez).
+  const restoreStarted = useRef(false)
+  useEffect(() => {
+    const saved = restored?.pending
+    if (restoreStarted.current || !saved) return
+    restoreStarted.current = true
+    getSale(saved.sale.id)
+      .then((sale) => {
+        if (isPaid(sale)) {
+          setReceipt(buildReceipt(sale, saved.payment))
+        } else if (isExpired(sale)) {
+          setPending(null)
+          if (saved.payment) notify('El cobro anterior venció sin pago. Puedes cobrar de nuevo.', 'error')
+        } else {
+          setPending({ sale, payment: saved.payment })
+          if (saved.payment) setShowPayment(true) // el modal sigue consultando el pago
+        }
+      })
+      .catch((err) => {
+        if (isAuthError(err)) return // al volver a iniciar sesión se reintenta con el respaldo
+        if (err?.status === 404) {
+          setPending(null)
+          return
+        }
+        // Sin red o servidor despertando: se conserva la venta; el modal sigue consultando el estado.
+        if (saved.payment) setShowPayment(true)
+      })
+    // Solo al montar: `restored` es el respaldo leído en el primer render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const handlePaid = useCallback(
     (sale) => {
       setReceipt(buildReceipt(sale, pending?.payment))
@@ -278,6 +406,8 @@ export default function App() {
   const handleNewSale = () => {
     setReceipt(null)
     setPending(null)
+    setShowPayment(false)
+    setUnknownCode(null)
     setItems([])
     setCustomerName('')
     setCheckoutIssue(null)
@@ -297,11 +427,16 @@ export default function App() {
         <div className="mx-auto max-w-5xl space-y-5 p-4 pb-32 sm:p-6 sm:pb-32 lg:p-8">
           <AppHeader
             health={health}
+            userEmail={userEmail}
+            onSignOut={onSignOut}
             search={<ManualCodeEntry value={query} onChange={setQuery} onSubmit={handleSearchSubmit} loading={lookupLoading} />}
           />
           <ScannerCard
             onProductScanned={handleProductScanned}
             onUnknownCode={handleUnknownCode}
+            unknownCode={unknownCode}
+            onDismissUnknown={() => setUnknownCode(null)}
+            paused={qrActive || showPayment}
             category={category}
             onCategoryChange={setCategory}
           />
@@ -351,6 +486,9 @@ export default function App() {
           onCheckout={handleCheckout}
           onVerifyPayment={handleCheckout}
           onRestartSale={handleRestartSale}
+          onCancelPending={handleCancelPending}
+          qrActive={qrActive}
+          serverWaking={health.status === 'waking'}
           onCollapse={() => setTicketOpen(false)}
           checkoutLoading={checkoutLoading}
           checkoutIssue={checkoutIssue}
