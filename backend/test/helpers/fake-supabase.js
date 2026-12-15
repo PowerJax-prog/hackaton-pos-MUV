@@ -48,7 +48,9 @@ function saleRow(overrides = {}) {
 
 // rpc: { nombre: (args) => ({ data, error }) }
 // sale / saleError: resultado de la consulta a "sales".
-function fakeSupabase({ rpc = {}, sale = null, saleError = null } = {}) {
+// tables (opcional): { nombre: { data, error } } para consultas que se esperan con `await` directo
+// (listas, sin maybeSingle). Sin esta opción el comportamiento es el de siempre.
+function fakeSupabase({ rpc = {}, sale = null, saleError = null, tables = null } = {}) {
     const calls = [];
     return {
         calls,
@@ -62,6 +64,14 @@ function fakeSupabase({ rpc = {}, sale = null, saleError = null } = {}) {
             const builder = new Proxy({}, {
                 get(_target, prop) {
                     if (prop === "then") {
+                        if (tables && tables[table]) {
+                            return (resolve, reject) => {
+                                calls.push({ type: "query", table, ops });
+                                const r = tables[table];
+                                return Promise.resolve({ data: r.data === undefined ? null : r.data, error: r.error || null })
+                                    .then(resolve, reject);
+                            };
+                        }
                         return undefined; // no es thenable hasta maybeSingle()
                     }
                     if (prop === "maybeSingle") {

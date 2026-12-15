@@ -1,6 +1,6 @@
 # Autenticación del POS (Supabase Auth)
 
-El backend exige que cada petición a `/api/products`, `/api/sales` y `/api/auth` lleve un token de **Supabase Auth** de un cajero autorizado. El webhook de pey y `/api/health` no usan esta sesión.
+El backend exige que cada petición a `/api/products`, `/api/sales`, `/api/payment-alerts` y `/api/auth` lleve un token de **Supabase Auth** de un cajero autorizado. El webhook de pey y `/api/health` no usan esta sesión.
 
 ## Cómo funciona
 
@@ -56,7 +56,7 @@ De la respuesta toma `access_token` (guárdalo en la variable `{{accessToken}}`;
 ```
 GET {{baseUrl}}/api/auth/me
 Authorization: Bearer {{accessToken}}
-→ 200 { "user": { "id": "<tu uuid>" }, "ip": "<tu IP pública>" }
+→ 200 { "user": { "id": "<tu uuid>" } }
 ```
 
 En Postman, pestaña *Authorization* → *Bearer Token* → `{{accessToken}}` en la colección, y todas las peticiones de `docs/sales-api-postman.md` y `docs/payments-api-postman.md` la heredan.
@@ -135,9 +135,9 @@ Reglas para el frontend:
 3. Opción más robusta: sustituir el número por una lista de rangos de confianza (CIDR) de los saltos reales, de modo que `req.ip` sea la primera dirección no confiable de derecha a izquierda sin depender del largo de la cadena. Exige conocer y mantener los rangos (borde de Cloudflare y red interna de Render) y probar cada cambio.
 4. Si se añade autenticación adicional por IP o listas de bloqueo, NO basarlas en `req.ip` por sí sola.
 
-Los límites en memoria siguen activos y sin cambios. Verificación tras desplegar: `GET /api/auth/me` con tu token debe devolver tu **IP pública real** en `ip`.
+Los límites en memoria siguen activos y sin cambios. `GET /api/auth/me` ya **no** devuelve la IP (se retiró antes del despliegue definitivo para no exponer datos de red). La cadena de 3 saltos queda cubierta por `backend/test/trustProxy.test.js` y `auth.test.js` (sonda de prueba `/api/products/_ip`, que no existe en producción). Si necesitas reconfirmarla en Render, hazlo con un registro temporal en el código que no incluya tokens, o comprobando que dos redes distintas no comparten el mismo contador de límite (429).
 
-Límites en memoria (una instancia, se reinician con el servicio): 600/min por IP antes de autenticar, 300/min por cajero, 30 ventas/min, 6 QR/min por cajero y 3 por venta, webhook 600/min por IP.
+Límites en memoria (una instancia, se reinician con el servicio): 600/min por IP antes de autenticar, 300/min por cajero, 30 ventas/min, 6 QR/min por cajero y 3 por venta, 30 consultas/min de alertas de pago por cajero, webhook 600/min por IP.
 
 ## 6. Mantenimiento de pagos estancados
 
@@ -146,6 +146,7 @@ Cada 60 s (y al arrancar) el backend llama a `mark_stale_creating_payments`: mar
 ## 7. Riesgos pendientes
 
 - Cada petición valida el token contra Supabase Auth (latencia y dependencia; si cae, 503). Si molesta, pasar a verificación local con JWKS (`getClaims`).
-- Un cajero autorizado puede crear/editar productos y cobrar: no hay roles (fuera del MVP). Quitar su UUID de la lista y reiniciar el backend revoca el acceso; el token vigente deja de servir al reiniciar.
+- **No hay roles separados de administrador y cajero** (fuera del MVP): todo usuario de `POS_ALLOWED_USER_IDS` puede cobrar **y** crear, editar o desactivar productos (incluido cambiar precios). La pantalla «Productos» del frontend es visible para todos ellos. Si se necesita separar permisos, habría que añadir una segunda lista (p. ej. `POS_ADMIN_USER_IDS`) y exigirla en `PUT`/`DELETE`/`POST /api/products`.
+- Un cajero autorizado puede crear/editar productos y cobrar. Quitar su UUID de la lista y reiniciar el backend revoca el acceso; el token vigente deja de servir al reiniciar.
 - Límites en memoria: no se comparten entre instancias.
 - `PEY_API_KEY_ID`: valor exacto sin verificar en el portal de pey; déjalo vacío si dudas.

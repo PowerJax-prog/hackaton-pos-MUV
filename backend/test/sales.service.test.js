@@ -314,6 +314,11 @@ test("getSale: vence los QR de ESA venta antes de leerla y devuelve el contrato"
         currency: "MXN",
         items: [{ productId: PRODUCT_A, name: "Cafe 250 g", quantity: 2, unitPriceCents: 7500, subtotalCents: 15000 }],
         paymentStatus: "active",
+        paymentSummary: {
+            receivedCents: 0, extraPaymentCents: 0, extraPaymentCount: 0,
+            mismatchedPaymentCents: 0, mismatchedPaymentCount: 0,
+            paidLate: false, pendingReconciliationCount: 0, requiresReview: false,
+        },
         paidAt: null,
         expiresAt: "2026-12-11T18:15:00.000Z",
         createdAt: "2026-12-11T18:00:00.000Z",

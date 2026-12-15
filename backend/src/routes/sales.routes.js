@@ -8,8 +8,8 @@
 // Express 5 reenvía los rechazos de handlers async al middleware de error (errorHandler de
 // src/lib/errors.js, montado en index.js), que produce { error: { code, message } }.
 //
-// SEGURIDAD PENDIENTE (resolver ANTES de publicar el backend): estas rutas aún no tienen
-// autenticación ni límite de solicitudes (RATE_LIMITED). Ver docs/api-contract.md.
+// Autenticación (sesión de cajero) y límites de solicitudes: se aplican en src/app.js antes de este router.
+// Ver docs/api-contract.md §1.9.
 
 const express = require("express");
 

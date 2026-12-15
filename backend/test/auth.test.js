@@ -85,7 +85,7 @@ async function harness({ authConfig = cfg(), authBehavior, limits, now } = {}) {
     const logger = captureLogger();
     logger.warn = (...a) => logger.lines.push(JSON.stringify(a));
     const authClient = fakeAuthClient(authBehavior);
-    const calls = { createSale: 0, getSale: 0, createPayment: 0, webhookRpc: 0 };
+    const calls = { createSale: 0, getSale: 0, createPayment: 0, webhookRpc: 0, alerts: 0 };
     const salesService = {
         createSale: async () => { calls.createSale += 1; return { id: SALE_ID }; },
         getSale: async () => { calls.getSale += 1; return { id: SALE_ID }; },
@@ -93,15 +93,25 @@ async function harness({ authConfig = cfg(), authBehavior, limits, now } = {}) {
     const paymentsService = {
         createPayment: async () => { calls.createPayment += 1; return { created: true, body: { saleId: SALE_ID } }; },
     };
+    const paymentAlertsService = {
+        listAlerts: async () => { calls.alerts += 1; return { alerts: [], count: 0 }; },
+    };
     const webhookClient = fakeSupabase({
         rpc: { process_codi_webhook: () => { calls.webhookRpc += 1; return { data: { outcome: "applied" }, error: null }; } },
     });
     const app = createApp({
         authConfig,
         requireAuth: createAuthMiddleware({ authConfig, getAuthClient: () => authClient, logger }),
-        productsRouter: require("../routes/products"),
+        productsRouter: (() => {
+            // Sonda solo de pruebas para req.ip (GET /api/auth/me ya no lo devuelve).
+            const r = require("express").Router();
+            r.get("/_ip", (req, res) => res.json({ ip: req.ip }));
+            r.use(require("../routes/products"));
+            return r;
+        })(),
         salesService,
         paymentsService,
+        paymentAlertsService,
         webhooksRouter: createWebhooksRouter({
             getVerifier: () => createWebhookVerifier(WH_SECRET),
             webhookService: createWebhookService({ getClient: () => webhookClient, logger }),
@@ -137,6 +147,7 @@ const PROTECTED = [
     ["POST", "/api/sales", { items: [] }],
     ["GET", `/api/sales/${SALE_ID}`],
     ["POST", `/api/sales/${SALE_ID}/payment`],
+    ["GET", "/api/payment-alerts"],
 ];
 
 // -----------------------------------------------------------------------------
@@ -159,7 +170,7 @@ test("TODAS las rutas protegidas responden 401 sin token y no llegan a ningún s
             assert.equal((await res.json()).error.code, "UNAUTHENTICATED");
             assert.match(res.headers.get("www-authenticate"), /^Bearer/);
         }
-        assert.deepEqual(h.calls, { createSale: 0, getSale: 0, createPayment: 0, webhookRpc: 0 });
+        assert.deepEqual(h.calls, { createSale: 0, getSale: 0, createPayment: 0, webhookRpc: 0, alerts: 0 });
         assert.equal(h.authClient.seen.length, 0, "sin token no se consulta a Supabase Auth");
     } finally { await h.close(); }
 });
@@ -215,7 +226,7 @@ test("usuario válido que NO está en la lista blanca -> 403 en todas las rutas 
             assert.equal(res.status, 403, `${method} ${path}`);
             assert.equal((await res.json()).error.code, "FORBIDDEN");
         }
-        assert.deepEqual(h.calls, { createSale: 0, getSale: 0, createPayment: 0, webhookRpc: 0 });
+        assert.deepEqual(h.calls, { createSale: 0, getSale: 0, createPayment: 0, webhookRpc: 0, alerts: 0 });
     } finally { await h.close(); }
 });
 
@@ -438,6 +449,17 @@ test("límite por IP antes de autenticar: acota las llamadas a Supabase Auth", a
     } finally { await h.close(); }
 });
 
+test("límite de consultas de alertas de pago por cajero", async () => {
+    const h = await harness({ limits: { alertsPerMinute: 2 } });
+    try {
+        const get = () => h.call("/api/payment-alerts", { token: "tok-cashier" });
+        assert.equal((await get()).status, 200);
+        assert.equal((await get()).status, 200);
+        assert.equal((await get()).status, 429);
+        assert.equal(h.calls.alerts, 2);
+    } finally { await h.close(); }
+});
+
 test("límite de creación de ventas por cajero", async () => {
     const h = await harness({ limits: { createSalePerMinute: 2 } });
     try {
@@ -476,15 +498,27 @@ test("createRateLimiter valida argumentos e ignora solicitudes sin clave", () =>
 test("trust proxy 0: X-Forwarded-For falsificado se ignora (local)", async () => {
     const h = await harness({ authConfig: cfg({ trustProxyHops: 0 }) });
     try {
-        const res = await h.call("/api/auth/me", { token: "tok-cashier", headers: { "X-Forwarded-For": "6.6.6.6" } });
+        const res = await h.call("/api/products/_ip", { token: "tok-cashier", headers: { "X-Forwarded-For": "6.6.6.6" } });
         assert.ok(!(await res.json()).ip.includes("6.6.6.6"));
+    } finally { await h.close(); }
+});
+
+test("GET /api/auth/me no expone la IP del cliente ni otros campos de la solicitud", async () => {
+    const h = await harness({ authConfig: cfg({ trustProxyHops: 1 }) });
+    try {
+        const res = await h.call("/api/auth/me", { token: "tok-cashier", headers: { "X-Forwarded-For": "203.0.113.9" } });
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.deepEqual(Object.keys(body), ["user"]);
+        assert.deepEqual(Object.keys(body.user), ["id"]);
+        assert.ok(!JSON.stringify(body).includes("203.0.113.9"));
     } finally { await h.close(); }
 });
 
 test("trust proxy 1 (Render): se usa la IP añadida por el proxy; un valor falsificado al inicio no sirve", async () => {
     const h = await harness({ authConfig: cfg({ trustProxyHops: 1 }) });
     try {
-        const res = await h.call("/api/auth/me", { token: "tok-cashier", headers: { "X-Forwarded-For": "6.6.6.6, 203.0.113.9" } });
+        const res = await h.call("/api/products/_ip", { token: "tok-cashier", headers: { "X-Forwarded-For": "6.6.6.6, 203.0.113.9" } });
         assert.equal((await res.json()).ip, "203.0.113.9");
     } finally { await h.close(); }
 });

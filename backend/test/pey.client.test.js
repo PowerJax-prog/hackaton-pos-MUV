@@ -143,7 +143,7 @@ test("entradas inválidas se rechazan sin llamar a pey (outcome not_sent)", asyn
     }
 });
 
-test("expiración mínima 360 s es válida; 900 es el valor esperado", () => {
+test("expiración mínima 360 s es válida; 360 es el valor por defecto", () => {
     assert.equal(buildCodiQrBody(validInput({ expirationSeconds: 360 })).expiration, 360);
     assert.equal(buildCodiQrBody(validInput({ expirationSeconds: 900 })).expiration, 900);
 });

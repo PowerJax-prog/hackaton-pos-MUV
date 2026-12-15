@@ -6,12 +6,12 @@
 const DEFAULTS = {
     PEY_API_BASE_URL: "https://api.pey.mx",
     PEY_TIMEOUT_MS: "10000",
-    PAYMENT_EXPIRATION_SECONDS: "900",
+    PAYMENT_EXPIRATION_SECONDS: "360",
 };
 
 // Mínimo que acepta pey cuando se envía expiración. Nuestro POS no usa QR sin vencimiento.
 const MIN_QR_EXPIRATION_SECONDS = 360;
-const DEFAULT_QR_EXPIRATION_SECONDS = 900;
+const DEFAULT_QR_EXPIRATION_SECONDS = 360;
 
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 

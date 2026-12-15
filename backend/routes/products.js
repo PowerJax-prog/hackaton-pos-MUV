@@ -3,6 +3,11 @@ const { getSupabase } = require("../supabase");
 
 const router = express.Router();
 const PUBLIC_FIELDS = "id, barcode, name, price_cents";
+const LIST_FIELDS = "id, barcode, name, price_cents, active";
+const DEFAULT_LIST_LIMIT = 25;
+const MAX_LIST_LIMIT = 100;
+const MAX_OFFSET = 100_000;
+const MAX_QUERY_LENGTH = 64;
 const MAX_PRICE_CENTS = 100_000_000;
 
 // --- Límite simple para escrituras (en memoria). Tras el proxy de Render requiere app.set("trust proxy", 1).
@@ -59,6 +64,46 @@ const fail = (res, error) => {
   console.error("[products] error de base de datos", { code: error && error.code });
   return res.status(500).json({ error: "Error de base de datos" });
 };
+
+// Entero en [min, max] desde un parámetro de query; undefined → valor por defecto; inválido → null.
+function parseIntParam(v, def, min, max) {
+  if (v === undefined) return def;
+  if (typeof v !== "string" || !/^\d{1,9}$/.test(v)) return null;
+  const n = Number(v);
+  return n >= min && n <= max ? n : null;
+}
+
+// Texto de búsqueda: sin caracteres con significado en filtros PostgREST (, ( ) * % _ \ ") ni comodines.
+function sanitizeSearch(v) {
+  if (v === undefined) return "";
+  if (typeof v !== "string") return null;
+  const s = v.replace(/[,()*%_\\"]/g, " ").replace(/\s+/g, " ").trim();
+  return s.length <= MAX_QUERY_LENGTH ? s : null;
+}
+
+// GET /api/products?q=&status=active|inactive|all&limit=25&offset=0
+//   → { products: [{ id, barcode, name, price_cents, active }], total, limit, offset }
+router.get("/", async (req, res) => {
+  const q = sanitizeSearch(req.query.q);
+  if (q === null) return res.status(400).json({ error: `q inválido (máx. ${MAX_QUERY_LENGTH} caracteres)` });
+  const status = req.query.status === undefined ? "active" : req.query.status;
+  if (!["active", "inactive", "all"].includes(status)) {
+    return res.status(400).json({ error: "status debe ser active, inactive o all" });
+  }
+  const limit = parseIntParam(req.query.limit, DEFAULT_LIST_LIMIT, 1, MAX_LIST_LIMIT);
+  if (limit === null) return res.status(400).json({ error: `limit debe ser un entero de 1 a ${MAX_LIST_LIMIT}` });
+  const offset = parseIntParam(req.query.offset, 0, 0, MAX_OFFSET);
+  if (offset === null) return res.status(400).json({ error: "offset inválido" });
+
+  let query = getSupabase().from("products").select(LIST_FIELDS, { count: "exact" });
+  if (status !== "all") query = query.eq("active", status === "active");
+  if (q) query = query.or(`name.ilike.*${q}*,barcode.ilike.*${q}*`);
+  const { data, error, count } = await query
+    .order("name", { ascending: true }).order("id", { ascending: true })
+    .range(offset, offset + limit - 1);
+  if (error) return fail(res, error);
+  res.json({ products: data || [], total: count ?? (data || []).length, limit, offset });
+});
 
 // GET /api/products/barcode/:barcode
 router.get("/barcode/:barcode", async (req, res) => {

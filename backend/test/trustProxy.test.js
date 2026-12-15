@@ -32,7 +32,8 @@ async function start({ hops, limits } = {}) {
             req.user = { id: "11111111-1111-4111-8111-111111111111" };
             next();
         },
-        productsRouter: express.Router(),
+        // Sonda solo de pruebas: /api/auth/me ya no devuelve la IP, pero req.ip debe seguir verificándose.
+        productsRouter: express.Router().get("/_ip", (req, res) => res.json({ ip: req.ip })),
         salesService: { createSale: async () => ({}), getSale: async () => ({}) },
         paymentsService: { createPayment: async () => ({}) },
         webhooksRouter: express.Router(),
@@ -40,7 +41,7 @@ async function start({ hops, limits } = {}) {
     const server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
     const url = `http://127.0.0.1:${server.address().port}`;
     return {
-        ip: async (headers = {}) => (await (await fetch(url + "/api/auth/me", {
+        ip: async (headers = {}) => (await (await fetch(url + "/api/products/_ip", {
             headers: { Authorization: `Bearer ${GOOD}`, ...headers },
         })).json()).ip,
         me: (headers = {}) => fetch(url + "/api/auth/me", { headers: { Authorization: `Bearer ${GOOD}`, ...headers } }),

@@ -4,6 +4,7 @@ const { loadSalesConfig, loadPaymentConfig, loadAuthConfig, parseBoolean } = req
 const { createApp } = require("./src/app");
 const { createAuthMiddleware } = require("./src/middleware/auth");
 const { createSalesService } = require("./src/services/sales.service");
+const { createPaymentAlertsService } = require("./src/services/paymentAlerts.service");
 const { createPaymentsService } = require("./src/services/payments.service");
 const { createWebhookService } = require("./src/services/webhook.service");
 const { createWebhookVerifier } = require("./src/integrations/pey/verifyWebhook");
@@ -61,6 +62,7 @@ const app = createApp({
         expirationSeconds: paymentConfig.paymentExpirationSeconds,
         bankAccountId: paymentConfig.peyBankAccountId,
     }),
+    paymentAlertsService: createPaymentAlertsService({ getClient: getSupabase }),
     // El webhook NO usa la sesión del cajero: se autentica con la firma Standard Webhooks.
     webhooksRouter: createWebhooksRouter({
         getVerifier: (() => {

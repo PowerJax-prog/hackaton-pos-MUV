@@ -16,6 +16,7 @@
 
 const { AppError, errors } = require("../lib/errors");
 const { parseMaxSaleTotalCents } = require("../config/env");
+const { buildPaymentSummary } = require("../lib/paymentSummary");
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -291,6 +292,11 @@ function mapSale(row) {
         ? "paid"
         : (payment ? PAYMENT_STATUS_MAP[payment.status] || "none" : "none");
     const showsQr = payment && ["active", "expired", "paid"].includes(payment.status);
+    // Solo de eventos verificados guardados en la base de datos (ver lib/paymentSummary.js).
+    const paymentSummary = buildPaymentSummary({ events: row.payment_events, payments: row.payments });
+    if (!paymentSummary) {
+        throw internalError();
+    }
 
     return {
         id: String(row.id),
@@ -300,6 +306,7 @@ function mapSale(row) {
         currency: String(row.currency),
         items: (Array.isArray(row.sale_items) ? row.sale_items : []).map(mapItem),
         paymentStatus,
+        paymentSummary,
         paidAt: toIso(row.paid_at),
         expiresAt: showsQr ? toIso(payment.expires_at) : null,
         createdAt: toIso(row.created_at),
@@ -314,7 +321,9 @@ function mapSale(row) {
 const SALE_SELECT = [
     "id", "folio", "status", "total_cents", "currency", "created_at", "paid_at",
     "sale_items(product_id, product_name, quantity, unit_price_cents, subtotal_cents)",
-    "payments(status, expires_at, created_at)",
+    "payments(status, expires_at, created_at, needs_reconciliation)",
+    // Solo columnas necesarias para el resumen: nunca payload ni codi_qr_id.
+    "payment_events(provider_event_id, outcome, amount_cents, was_late)",
 ].join(", ");
 
 function defaultGetClient() {

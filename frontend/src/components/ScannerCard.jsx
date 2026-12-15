@@ -1,0 +1,76 @@
+import { useState } from 'react'
+import { Lock, PackagePlus, ScanBarcode, X } from 'lucide-react'
+import BarcodeScanner from './BarcodeScanner'
+import QuickProductForm from './QuickProductForm'
+
+/** Aviso de un código sin producto registrado, con alta rápida. El producto nuevo se agrega al ticket. */
+function UnknownCodeNotice({ code, onDismiss, onSaved }) {
+  const [registering, setRegistering] = useState(false)
+  if (registering) {
+    return (
+      <div className="mt-4 animate-rise">
+        <QuickProductForm barcode={code} onSaved={onSaved} onCancel={onDismiss} />
+      </div>
+    )
+  }
+  return (
+    <div role="alert" className="mt-4 flex flex-wrap items-center gap-3 rounded-lg border border-sun/40 bg-sun/10 p-3.5 text-xs text-ink animate-rise">
+      <p className="min-w-0 flex-1">
+        El código <span className="num font-bold">{code}</span> no está registrado.
+      </p>
+      <div className="flex shrink-0 gap-2">
+        <button type="button" onClick={() => setRegistering(true)} className="btn-soft h-10 bg-white text-petrol">
+          <PackagePlus className="h-4 w-4" /> Registrar producto
+        </button>
+        <button type="button" onClick={onDismiss} aria-label="Descartar aviso" className="btn-soft h-10 w-10 bg-white px-0">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Tarjeta del escáner de la caja.
+ * - onProductScanned(código | producto): código leído (App lo consulta) o producto recién registrado.
+ * - unknownCode: código sin producto; permite registrarlo y agregarlo al ticket.
+ * - paused: con un cobro activo la cámara se apaga y App ignora las lecturas.
+ */
+export default function ScannerCard({ onProductScanned, unknownCode = null, onDismissUnknown, paused = false }) {
+  return (
+    <section id="scanner" aria-labelledby="scanner-title" className="card scroll-mt-24">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div>
+          <h2 id="scanner-title" className="card-title text-mint">
+            Escáner de cámara
+          </h2>
+          <p className="card-subtitle">Lectura óptica de códigos</p>
+        </div>
+        <ScanBarcode className="h-5 w-5 shrink-0 text-mint" aria-hidden="true" />
+      </div>
+
+      <div className="relative">
+        <BarcodeScanner onCode={(code) => onProductScanned?.(code, { scanned: true })} paused={paused} />
+        {paused && (
+          <div className="absolute inset-0 grid place-items-center bg-white/85 px-4 text-center backdrop-blur-sm animate-fade-in">
+            <p className="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-[11px] font-bold uppercase tracking-wider text-petrol shadow-card ring-1 ring-mint/30">
+              <Lock className="h-4 w-4" aria-hidden="true" /> Escáner en pausa: hay un cobro CoDi activo
+            </p>
+          </div>
+        )}
+      </div>
+
+      {unknownCode && !paused && (
+        <UnknownCodeNotice
+          key={unknownCode}
+          code={unknownCode}
+          onDismiss={onDismissUnknown}
+          onSaved={(product) => {
+            onDismissUnknown?.()
+            onProductScanned?.(product)
+          }}
+        />
+      )}
+    </section>
+  )
+}

@@ -1,6 +1,6 @@
 # Contrato de API — Hackathon POS
 
-Estado: **borrador (v0.2)**. Responsable: Ulisses (backend, ventas, pey/CoDi, webhooks).
+Estado: **v0.3 — integrado en `integration/pos` (2026-12-14)**. Responsable: Ulisses (backend, ventas, pey/CoDi, webhooks).
 Los detalles marcados como **PROVISIONAL** requieren aprobación de Martín (productos, Supabase) o Verónica (frontend, caja).
 Los detalles marcados como **PENDIENTE** no están implementados todavía.
 
@@ -49,7 +49,7 @@ Este documento no contiene secretos. Las variables de entorno se describen solo 
 | 409 | `PAYMENT_IN_PROGRESS` | Ya se está generando el QR de esta venta. Consultar `GET` y no reintentar de inmediato. |
 | 409 | `PAYMENT_PENDING_RECONCILIATION` | Un intento anterior tuvo resultado incierto. No se crea otro QR hasta conciliar. |
 | 413 | `BAD_REQUEST` | Cuerpo demasiado grande. |
-| 429 | `RATE_LIMITED` | Demasiadas solicitudes. **PENDIENTE de implementación**: no existe todavía esta protección. |
+| 429 | `RATE_LIMITED` | Demasiadas solicitudes (límites de §1.9). Incluye `Retry-After`; el frontend lo respeta. **Implementado** (los productos de Martín devuelven 429 con `{ "error": "texto" }`). |
 | 500 | `INTERNAL_ERROR` | Error no controlado. Sin detalles al cliente. |
 | 502 | `PAYMENT_PROVIDER_ERROR` | pey rechazó la solicitud con un código que garantiza que **no se creó QR**. |
 | 503 | `PAYMENT_PROVIDER_UNAVAILABLE` | Resultado incierto: timeout, error de red, 5xx o respuesta incompleta de pey. El QR pudo crearse. |
@@ -68,7 +68,7 @@ Authorization: Bearer <access_token de Supabase Auth>
 |---|---|
 | `GET /api/health` | Público. |
 | `POST /api/webhooks/pey` | Sin sesión; autenticado por firma Standard Webhooks (§6). |
-| `GET /api/auth/me` | Sesión. Devuelve `{ "user": { "id": "…" }, "ip": "…" }` (comprobar sesión; `ip` sirve para verificar `trust proxy`). |
+| `GET /api/auth/me` | Sesión. Devuelve `{ "user": { "id": "…" } }` (comprobar sesión). **No** devuelve la IP del cliente: `req.ip` se usa solo en los límites de solicitudes. |
 | `/api/products/*`, `/api/sales/*` | Sesión y usuario en `POS_ALLOWED_USER_IDS`. |
 
 Errores (formato `{ "error": { "code", "message" } }`):
@@ -81,7 +81,7 @@ Errores (formato `{ "error": { "code", "message" } }`):
 | 503 | `AUTH_NOT_CONFIGURED` | Falta `SUPABASE_URL`, `SUPABASE_ANON_KEY` o `POS_ALLOWED_USER_IDS`: las rutas protegidas quedan **bloqueadas**. |
 | 503 | `AUTH_UNAVAILABLE` | Supabase Auth no respondió; no se concede acceso. El frontend puede reintentar. |
 
-Límites por minuto (en memoria, una instancia): 600 por IP antes de autenticar; 300 por cajero; 30 ventas nuevas por cajero; **6 solicitudes de QR por cajero y 3 por cajero y venta**; webhook 600 por IP. Los errores de productos (módulo de Martín) conservan su formato propio `{ "error": "texto" }`, sin `detail`. El router de productos mantiene además su límite interno de escrituras.
+Límites por minuto (en memoria, una instancia): 600 por IP antes de autenticar; 300 por cajero; 30 ventas nuevas por cajero; **6 solicitudes de QR por cajero y 3 por cajero y venta**; alertas de pago 30 por cajero; webhook 600 por IP. Los errores de productos (módulo de Martín) conservan su formato propio `{ "error": "texto" }`, sin `detail`. El router de productos mantiene además su límite interno de escrituras.
 
 Todas las secciones de rutas de abajo se leen con esta autenticación añadida, salvo `/api/health` y el webhook.
 
@@ -92,6 +92,7 @@ Todas las secciones de rutas de abajo se leen con esta autenticación añadida, 
 | Método y ruta | Responsable | Descripción |
 |---|---|---|
 | `GET /api/health` | Ulisses | Existente. Sin cambios. |
+| `GET /api/products` | Martín | Catálogo paginado con búsqueda y filtro de estado (§2.2d). |
 | `GET /api/products/barcode/:barcode` | Martín | Consultar producto por código. |
 | `POST /api/products` | Martín | Registrar producto. |
 | `PUT /api/products/:id` | Martín | Editar producto. **Implementado por Martín; no estaba en la propuesta inicial.** |
@@ -99,7 +100,7 @@ Todas las secciones de rutas de abajo se leen con esta autenticación añadida, 
 | `POST /api/sales` | Ulisses | Crear venta pendiente. |
 | `POST /api/sales/:id/payment` | Ulisses | Generar QR CoDi para la venta. |
 | `GET /api/sales/:id` | Ulisses | Consultar estado de la venta (sondeo desde caja). |
-| `POST /api/webhooks/pey` | Ulisses | Recibir notificaciones de pey. **PENDIENTE.** |
+| `POST /api/webhooks/pey` | Ulisses | Recibir notificaciones de pey. **Implementado** (§2.6; pendiente de prueba con pago real). |
 
 ### 2.1 `GET /api/products/barcode/:barcode` — PROVISIONAL (Martín)
 
@@ -130,7 +131,7 @@ Respuesta 201: mismo objeto que §2.1. Errores: 400 `VALIDATION_ERROR`, 409 `PRO
 > §2.1 y §2.2 siguen siendo la **propuesta de contrato externo** (camelCase y errores con `code`). Esta sección
 > documenta lo que el servidor devuelve **hoy**. El formato externo **no se ha cambiado**: está pendiente de confirmar con Verónica (ver §2.2c).
 
-Producto devuelto: `{ "id": "<uuid>", "barcode": "...", "name": "...", "price_cents": 7500 }`. Solo se listan productos activos.
+Producto devuelto: `{ "id": "<uuid>", "barcode": "...", "name": "...", "price_cents": 7500 }`. La consulta por código y el alta/edición devuelven solo productos activos; el listado `GET /api/products` (§2.2d) añade `active`.
 
 | Método | Ruta | Cuerpo | Respuestas reales |
 |---|---|---|---|
@@ -140,8 +141,38 @@ Producto devuelto: `{ "id": "<uuid>", "barcode": "...", "name": "...", "price_ce
 | DELETE | `/api/products/:id` | — | 200 `{ "ok": true }` (desactiva, no borra) · 400 · 404 · 429 |
 
 Reglas reales: `barcode` de 1 a 64 caracteres (se recorta, texto libre); `name` de 1 a 120; `price_cents` entero de 1 a 100 000 000.
-Errores: `{ "error": "mensaje" }` (sin `code`). En 500 por base de datos: `{ "error": "Error de base de datos", "detail": "<mensaje de Supabase>" }` (ver riesgos en §2.2c).
-Las escrituras (POST, PUT, DELETE) tienen un límite de 60 por minuto por IP, en memoria.
+Errores: `{ "error": "mensaje" }` (sin `code`). En 500 por base de datos: `{ "error": "Error de base de datos" }` (el mensaje de Supabase ya **no** se devuelve; solo se registra el código SQLSTATE).
+Las rutas exigen sesión de cajero (§1.9): sin token → 401 y fuera de la lista blanca → 403, con el formato `{ "error": { "code", "message" } }` del middleware de autenticación (distinto del de productos).
+Las escrituras (POST, PUT, DELETE) tienen un límite de 60 por minuto por IP, en memoria, además de los límites generales de §1.9.
+
+### 2.2d `GET /api/products` — catálogo persistente (IMPLEMENTADO)
+
+Lista los productos de Supabase para que la pantalla Productos no dependa de lo escaneado en la sesión.
+Misma autenticación (§1.9) y mismos límites generales que el resto de `/api/products`; es de solo lectura.
+
+Parámetros de query (todos opcionales):
+
+| Parámetro | Valores | Por defecto |
+|---|---|---|
+| `q` | Texto de hasta 64 caracteres; coincidencia parcial, sin distinguir mayúsculas, en `name` **o** `barcode`. Los caracteres `, ( ) * % _ \ "` se reemplazan por espacio. | sin filtro |
+| `status` | `active` · `inactive` · `all` | `active` |
+| `limit` | entero 1 a 100 | 25 |
+| `offset` | entero 0 a 100 000 | 0 |
+
+Respuesta 200 (orden por `name` y luego `id`, estable entre páginas):
+
+```json
+{
+  "products": [{ "id": "<uuid>", "barcode": "7501055300075", "name": "Refresco 600ml", "price_cents": 1800, "active": true }],
+  "total": 57,
+  "limit": 25,
+  "offset": 0
+}
+```
+
+`total` es el número de coincidencias (no de la página). Parámetros inválidos → 400 `{ "error": "..." }`. No se devuelven otras columnas.
+Un producto desactivado puede reactivarse con `POST /api/products` y el mismo código (§2.2b).
+Pruebas: `backend/test/products.test.js` (Supabase simulado; no prueba el orden/collation ni `ilike` reales de PostgreSQL).
 
 ### 2.2c Diferencias pendientes de aprobación del equipo (productos)
 
@@ -159,62 +190,19 @@ Nada de esto se ha cambiado unilateralmente. Responsables propuestos entre paré
 | 8 | Reactivar con POST | `409 PRODUCT_BARCODE_EXISTS` si existe | Si el producto está desactivado, 201 y lo reactiva con los datos nuevos | Aprobar el comportamiento. |
 | 9 | Identificador de venta | `productId` en `POST /api/sales` | El producto expone `id` | Compatible: `productId` = `id`. |
 
-**Riesgos de seguridad del módulo de productos (reportados, sin corregir; módulo de Martín):**
-1. `POST`, `PUT` y `DELETE` no tienen autenticación: cualquiera que alcance el backend puede crear, editar o desactivar productos (incluido cambiar precios). CORS no sustituye la autenticación.
-2. El límite de 60/min usa `req.ip` y `backend/index.js` **no** configura `trust proxy`. Detrás de Render, todos los clientes compartirían la IP del proxy: un solo cliente puede agotar el límite de todos (denegación del servicio de escritura), o el límite no distingue a nadie.
-3. Los 500 de base de datos devuelven `detail: error.message` de Supabase al cliente (filtra nombres de tablas, restricciones y mensajes internos).
-4. El mapa en memoria del límite nunca elimina entradas viejas (crecimiento sin límite con IPs distintas).
-5. Un producto puede cambiar de precio entre el escaneo y la venta. Es seguro para el cobro: `create_sale` toma el precio vigente en el servidor y lo congela en `sale_items`.
+**Estado de integración (2026-12-14, `integration/pos`):**
 
-### 2.3 `POST /api/sales`
+- El frontend usa `price_cents` y el error de texto `{ "error": "mensaje" }` tal cual (`frontend/src/services/api.js` normaliza a `priceCents` internamente y entiende ambos formatos de error). Filas 1–3: **no se cambió el formato externo**; el contrato de ventas y pagos sigue en camelCase.
+- Fila 7: `PUT /:id` y `DELETE /:id` **se usan** en la pantalla «Productos» del frontend (editar y desactivar). Fila 8: el alta con un código desactivado lo reactiva y el frontend lo trata como alta normal.
+- Fila 6: el formulario de producto avisa si el precio supera `MAX_SALE_TOTAL_CENTS` (se puede guardar, pero no vender).
+- No existe un listado de productos: la pantalla permite consultar por código y muestra los productos vistos o registrados en la sesión.
 
-Entrada:
-
-```json
-{
-  "items": [
-    { "productId": "5b1e0c2a-7f3d-4c8e-9a10-2d6f8e4b1c70", "quantity": 2 }
-  ],
-  "customer": { "name": "Juan", "email": "juan@example.com", "phone": "5512345678" }
-}
-```
-
-Reglas de validación:
-
-- `items`: de 1 a 50 líneas. Un `productId` repetido se fusiona sumando `quantity`.
-- `quantity`: entero de 1 a 99 por línea (después de fusionar).
-- `customer` es opcional. Se almacena para el recibo, pero **no se devuelve**. `name` máximo 100 caracteres; `email` con formato válido; `phone` de 10 dígitos.
-- `MAX_SALE_TOTAL_CENTS` es **obligatorio** (el backend no arranca sin él; demo provisional: 100000 = $1,000 MXN). Si el total lo supera, responde 400 `VALIDATION_ERROR` con `details: { reason: "SALE_TOTAL_EXCEEDED", maxTotalCents }`.
-- Cualquier otro campo de la entrada (precio, total, nombre, estado) se **ignora**: los importes salen solo de la base de datos.
-- `quantity` debe ser un número entero (`2`, no `"2"`). `productId` debe ser un UUID.
-
-Respuesta 201:
-
-```json
-{
-  "id": "8f3c2d1e-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
-  "folio": "000123",
-  "status": "pending",
-  "totalCents": 15000,
-  "currency": "MXN",
-  "items": [
-    {
-      "productId": "5b1e0c2a-7f3d-4c8e-9a10-2d6f8e4b1c70",
-      "name": "Cafe 250 g",
-      "quantity": 2,
-      "unitPriceCents": 7500,
-      "subtotalCents": 15000
-    }
-  ],
-  "createdAt": "2026-12-11T18:00:00Z"
-}
-```
-
-Notas:
-
-- El precio unitario se lee de la base de datos dentro de la transacción de creación y se guarda en `sale_items`.
-- Errores: 400 `VALIDATION_ERROR` (incluye `details.field` con el campo inválido), 400 `INVALID_JSON`, 404 `PRODUCT_NOT_FOUND` (cualquier `productId` inexistente o dado de baja), 500 `INTERNAL_ERROR`.
-- **Implementado** en `backend/src/routes/sales.routes.js` y `backend/src/services/sales.service.js` (ver `docs/sales-api-postman.md`). Sin autenticación ni `RATE_LIMITED` todavía: solo para localhost hasta resolverlo (§8).
+**Riesgos de seguridad del módulo de productos (estado actual):**
+1. ~~Sin autenticación~~ **Resuelto:** `/api/products` exige sesión y usuario autorizado (§1.9). Sigue sin haber roles: cualquier cajero autorizado puede cambiar precios (ver `docs/auth-setup.md`).
+2. ~~Límite por `req.ip` sin `trust proxy`~~ **Resuelto:** `app.set("trust proxy", TRUST_PROXY_HOPS)` en `src/app.js` (Render = 3, obligatorio con `RENDER=true`).
+3. ~~500 con `detail`~~ **Resuelto:** ya no se devuelve el mensaje de Supabase.
+4. **Abierto (bajo):** el mapa en memoria del límite de escrituras no elimina entradas viejas.
+5. Un producto puede cambiar de precio entre el escaneo y la venta. Es seguro para el cobro (`create_sale` toma el precio vigente y lo congela en `sale_items`) y el frontend lo hace visible: si `totalCents` de la venta difiere del ticket, **no genera el QR** hasta que el cajero revise el importe (§9).
 
 ### 2.4 `POST /api/sales/:id/payment`
 
@@ -248,7 +236,7 @@ Respuesta 201 (o 200 si se reutiliza):
 }
 ```
 
-Solicitud que el backend envía a pey (ver §5): `amount` en pesos; `concept` = `Venta <folio>` (máximo 40 caracteres); `expiration` = `PAYMENT_EXPIRATION_SECONDS` (900 por defecto, mínimo 360, nunca 0); `numRef` = folio numérico sin ceros a la izquierda; `generateImage` = true; `metadata` = `{ "saleId": "…", "folio": "…" }`. No se envían datos personales.
+Solicitud que el backend envía a pey (ver §5): `amount` en pesos; `concept` = `Venta <folio>` (máximo 40 caracteres); `expiration` = `PAYMENT_EXPIRATION_SECONDS` (360 por defecto, mínimo 360, nunca 0); `numRef` = folio numérico sin ceros a la izquierda; `generateImage` = true; `metadata` = `{ "saleId": "…", "folio": "…" }`. No se envían datos personales.
 
 Errores:
 
@@ -288,8 +276,18 @@ Respuesta 200:
     { "productId": "5b1e0c2a-…", "name": "Cafe 250 g", "quantity": 2, "unitPriceCents": 7500, "subtotalCents": 15000 }
   ],
   "paymentStatus": "active",
+  "paymentSummary": {
+    "receivedCents": 0,
+    "extraPaymentCents": 0,
+    "extraPaymentCount": 0,
+    "mismatchedPaymentCents": 0,
+    "mismatchedPaymentCount": 0,
+    "paidLate": false,
+    "pendingReconciliationCount": 0,
+    "requiresReview": false
+  },
   "paidAt": null,
-  "expiresAt": "2026-12-11T18:15:00Z",
+  "expiresAt": "2026-12-11T18:06:00Z",
   "createdAt": "2026-12-11T18:00:00Z"
 }
 ```
@@ -307,12 +305,62 @@ Reglas:
 | `expired` | QR venció sin pago verificado. |
 | `paid` | Pago verificado. |
 
+- `paymentSummary` (**campo nuevo, compatible**; el resto de la respuesta no cambia). Se calcula solo con eventos de pey de firma verificada guardados en la base de datos (`payment_events`) y con `payments.needs_reconciliation`; nunca con datos del navegador. Cada situación se cuenta por separado:
+
+| Campo | Significado |
+|---|---|
+| `receivedCents` | Suma de pagos verificados **de importe correcto**: el que liquidó la venta (`applied`) más los adicionales (`extra_payment`). |
+| `extraPaymentCents` / `extraPaymentCount` | Parte de lo anterior que es **excedente**: pagos verificados sobre una venta que ya estaba `paid`. |
+| `mismatchedPaymentCents` / `mismatchedPaymentCount` | Pagos verificados con **importe distinto** al de la venta (`mismatch`). **No** suman a `receivedCents` ni a `extraPayment*`; la venta no cambia. |
+| `paidLate` | `true` si el pago que liquidó la venta llegó después del vencimiento. Informativo: **no** activa `requiresReview`. |
+| `pendingReconciliationCount` | Intentos de QR con resultado incierto (`needs_reconciliation`). Aún no se sabe si hubo cobro. |
+| `requiresReview` | `true` si `extraPaymentCount > 0`, `mismatchedPaymentCount > 0` o `pendingReconciliationCount > 0`. |
+
+  Reglas: `totalCents` y `status` **nunca cambian** por un pago adicional; el excedente solo aparece aquí. Un mismo `transactionId` se cuenta una vez (la base de datos lo tiene como clave primaria y el cálculo lo deduplica de nuevo). Los eventos sin QR conocido (`unmatched`) no pertenecen a ninguna venta y solo se ven en `GET /api/payment-alerts` (§2.5b). Por seguridad no se devuelven `transactionId`, `payload`, `codiQrId` ni datos bancarios. Si un importe guardado fuese inválido, la respuesta es 500 `INTERNAL_ERROR` en lugar de un resumen engañoso. **No hay devoluciones automáticas**: `requiresReview` solo avisa; el reembolso se decide y ejecuta fuera del sistema.
 - Antes de responder, la consulta ejecuta el vencimiento de **esa** venta (ver §3.3), para que el estado no quede atrasado si el proceso de fondo no ha corrido.
 - Frontend: sondeo cada 3 segundos mientras `status` sea `pending`; detener en `paid` o `expired`.
 - `createdAt` se añadió (campo nuevo, compatible) para que el recibo muestre la fecha. **Pendiente de confirmar con Verónica.**
 - La respuesta lleva `Cache-Control: no-store`.
 - Errores: 400 `VALIDATION_ERROR` (`id` que no es UUID), 404 `SALE_NOT_FOUND`, 500 `INTERNAL_ERROR`.
 - **Implementado** (ver `docs/sales-api-postman.md`). Las fechas salen en ISO 8601 UTC con milisegundos (`2026-12-11T18:00:00.000Z`).
+
+### 2.5b `GET /api/payment-alerts` — IMPLEMENTADO
+
+Consulta cobros que requieren revisión **aunque el cajero haya cerrado la pantalla de cobro**: todo sale de la base de datos. Solo lectura, misma autenticación (sesión + lista blanca) y `Cache-Control: no-store`. Límite: 30 por minuto por cajero.
+
+Query opcional: `limit` (1 a 100, por defecto 50) y `since` (ISO 8601 con zona; usar `Z` o codificar `+` como `%2B`) sobre la fecha en que se detectó la alerta.
+
+```json
+{
+  "alerts": [
+    {
+      "type": "extra_payment",
+      "saleId": "8f3c2d1e-4a5b-4c6d-8e9f-0a1b2c3d4e5f",
+      "folio": "000079",
+      "saleTotalCents": 1,
+      "amountCents": 1,
+      "transactionId": "…",
+      "paidAt": "2026-12-13T19:00:00.000Z",
+      "detectedAt": "2026-12-13T19:05:00.000Z"
+    }
+  ],
+  "count": 1,
+  "counts": { "extra_payment": 1, "amount_mismatch": 0, "unmatched_payment": 0, "pending_reconciliation": 0 },
+  "truncated": false,
+  "generatedAt": "2026-12-13T20:00:00.000Z"
+}
+```
+
+| `type` | Qué es | `saleId` / `folio` |
+|---|---|---|
+| `extra_payment` | Pago verificado de importe correcto sobre una venta ya pagada. | Sí |
+| `amount_mismatch` | Pago verificado con importe distinto; la venta no cambió. | Sí |
+| `unmatched_payment` | Pago verificado sin QR conocido. | `null` |
+| `pending_reconciliation` | Intento de QR con resultado incierto; `transactionId` y `paidAt` son `null`. | Sí |
+
+Más recientes primero. `truncated: true` indica que hay más que `limit`. `transactionId` es el identificador de operación de pey (sirve para ubicar el pago en el portal); no se devuelve ningún dato de cuenta, `payload`, `codiQrId` ni datos del cliente. Errores: 400 `VALIDATION_ERROR` (`limit` o `since` inválidos), 401, 403, 429, 500.
+
+**Limitación actual:** no existe aún "marcar como revisada": una alerta permanece mientras exista el evento. Ver §8.
 
 ### 2.6 `POST /api/webhooks/pey` — IMPLEMENTADO (pendiente de prueba real)
 
@@ -477,7 +525,7 @@ Responder 400 `WEBHOOK_SIGNATURE_INVALID`. **PROVISIONAL**: confirmar con pey si
 | `PEY_TIMEOUT_MS` | No | Timeout de llamadas a pey. Por defecto 10000. |
 | `PEY_WEBHOOK_SECRET` | Sí (para webhooks) | Secreto de verificación de firma. Solo en backend. |
 | `PEY_BANK_ACCOUNT_ID` | No | Cuenta bancaria CoDi opcional. |
-| `PAYMENT_EXPIRATION_SECONDS` | No | Vencimiento del QR. Por defecto **900**. Mínimo **360**. No se acepta 0. |
+| `PAYMENT_EXPIRATION_SECONDS` | No | Vencimiento del QR. Por defecto **360** (6 min; es también el mínimo). No se acepta 0. |
 | `MAX_SALE_TOTAL_CENTS` | **Sí (obligatoria; el backend no arranca sin ella)** | Límite de total por venta, en centavos. **PROVISIONAL: 100000 ($1 000).** La función SQL `create_sale` lo exige; `env.js` aún lo trata como opcional y debe pasarlo siempre. |
 | `SUPABASE_URL` | Sí | URL del proyecto Supabase. Solo backend. Usado por `backend/supabase.js` (Martín); compartido con ventas y pagos. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Sí | Clave de servicio. Solo backend, nunca en frontend ni en commits. |
@@ -491,8 +539,35 @@ Responder 400 `WEBHOOK_SIGNATURE_INVALID`. **PROVISIONAL**: confirmar con pey si
 
 ## 8. Pendientes de integración
 
-- **Martín:** revisar `database/002_sales_payments.sql` (no modifica sus permisos sobre `products`), aprobar las diferencias de §2.2c y corregir los riesgos de seguridad listados allí. Ver `docs/database-agreements.md`.
-- **Verónica:** mostrar `paymentStatus` (incluido `pending_confirmation`), `qrImage`/`qrString`, sondeo cada 3 segundos, no reintentar automáticamente tras 503, formato de recibo.
-- **Ulisses:** implementar ventas, pagos, webhooks y conciliación tras aprobar el esquema y verificar la firma oficial.
-- **Todos:** decidir la protección `RATE_LIMITED` (PENDIENTE) y la política de CORS para la demo.
-- **Autenticación de `POST /api/sales` y `GET /api/sales/:id` (PENDIENTE, bloquea publicar en Render):** hoy cualquiera con acceso al backend puede crear y consultar ventas por UUID. Debe resolverse junto con la de `POST/PUT/DELETE /api/products` (§2.2c) antes del despliegue.
+- **Martín:** revisar `database/002_sales_payments.sql` (no modifica sus permisos sobre `products`). Ver `docs/database-agreements.md`.
+- **Ulisses (opcional, mejora):** endpoint para **cancelar/invalidar** un QR emitido. Hoy no existe: cancelar en caja solo libera el ticket y el QR sigue siendo pagable hasta vencer (§9).
+- **Pendiente (requiere migración nueva, no incluida):** estado «revisada» para alertas (`reviewed_at`/`reviewed_by` en `payment_events` y una RPC para marcarlas) e índice parcial sobre `payment_events (received_at) where outcome <> 'applied'`. Sin esto la lista de alertas es histórica y «vista» es solo un estado local del dispositivo. Ver `docs/payment-alerts.md`.
+- **Todos:** prueba real de extremo a extremo con un pago CoDi (importe mínimo por confirmar), incluido un pago tardío, un pago repetido y un arranque en frío de Render.
+- **Roles:** no existen roles de administrador y cajero. Cualquier usuario de `POS_ALLOWED_USER_IDS` puede cobrar **y** crear, editar o desactivar productos (cambiar precios). Fuera del MVP; documentado en `docs/auth-setup.md`.
+
+---
+
+## 9. Cliente del frontend (`frontend/src/services/api.js`) — compatibilidad
+
+Todas las peticiones salen de `services/api.js` (cliente único) con `Authorization: Bearer <access_token de Supabase>` y un tiempo máximo de 75 s (arranque en frío de Render).
+
+| Código | Qué hace el frontend |
+|---|---|
+| 401 | Cierra la sesión local (`expireSession`) y vuelve al login. El carrito y la venta pendiente de ese cajero se conservan y se recuperan al volver a entrar. |
+| 403 | Pantalla «Sin acceso a la caja» con **Cerrar sesión** (usuario fuera de `POS_ALLOWED_USER_IDS`). |
+| 429 | Muestra el mensaje con los segundos de `Retry-After`. El sondeo de cobro, el de alertas y el seguimiento de ventas esperan ese tiempo (mínimo 1 s, máximo 5 min) antes de reintentar. |
+| 409 `PAYMENT_PENDING_RECONCILIATION`, `PAYMENT_IN_PROGRESS`; 503 `PAYMENT_PROVIDER_UNAVAILABLE` | Resultado **incierto**: nunca se reintenta solo ni se crea otro cobro. Ofrece «Verificar estado» (consulta `GET /sales/:id`) o descartar la venta (que sigue en seguimiento). |
+| 502 `PAYMENT_PROVIDER_ERROR` | No se creó QR; el cajero puede reintentar. |
+| 400, 404, 409 de productos | Se muestra el texto `error` del backend. |
+
+**Ventas.** `POST /sales` envía solo `{ items: [{ productId, quantity }] }` (máx. 50 líneas, 1–99 por línea). Tras crear la venta (o recuperar una pendiente) el frontend compara `totalCents` con el ticket: si no coinciden **no genera el QR**, actualiza los precios del ticket con los de la venta (`items[].unitPriceCents`) y exige pulsar «Cobrar» de nuevo tras revisar. Una sola solicitud de cobro a la vez (guarda síncrona contra doble clic).
+
+**QR.** `qrImage` acepta data URI, Base64 **sin prefijo** (PNG `iVBOR…` o JPEG `/9j/…`) o URL `https`; si falta o no carga, el QR se dibuja en el navegador a partir de `qrString`. El QR se **oculta** al confirmarse el pago, al llegar a `expiresAt` (el del backend, 360 s) o al pasar a `expired`.
+
+**Cerrar el modal no invalida el QR** (no hay cancelación en el backend). El frontend lo dice explícitamente y mantiene la venta en **seguimiento**: la consulta con `GET /sales/:id` cada ~20 s (solo pestaña visible, respetando `Retry-After`) hasta `expiresAt` + 15 min, guardada en `localStorage` por cajero. Si se paga (también un pago tardío, `expired → paid`), abre el recibo si es la venta del ticket actual o la registra en «Avisos de pago». **`GET /api/payment-alerts` no informa de un pago tardío que liquida una venta** (solo de excedentes, importes distintos, pagos sin venta e intentos por conciliar), por eso este seguimiento vive en el cliente. Más allá de la ventana de 15 min un pago tardío solo se vería en el portal de pey.
+
+**Resumen y alertas.** `paymentSummary` (§2.5) se conserva y se muestra en el recibo (excedente, importe distinto, conciliación pendiente; `paidLate` informativo). `GET /payment-alerts` se consulta al abrir la caja y cada 60 s (solo con la pestaña visible; mínimo 30 s entre lecturas), se muestra en la campana del encabezado y no se imprime ningún dato bancario. **No se imprime `transactionId` ni la referencia interna** en lo que se comparte con el cliente. «Marcar como vista» es local al dispositivo y así se rotula; el servidor sigue conservando la alerta.
+
+**Recibo.** Se genera solo con `status === "paid"` de `GET /sales/:id`; folio, artículos, importes y fecha (`paidAt`) son los del backend. Nunca se rellenan con precios locales.
+
+**Sesión.** Cerrar sesión voluntariamente borra carrito, venta pendiente, seguimiento y avisos de ese cajero; los datos se guardan con el id de usuario, de modo que otro cajero no los recupera.

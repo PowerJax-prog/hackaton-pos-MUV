@@ -102,11 +102,11 @@ test("si la respuesta ya se envió, delega a next", () => {
 
 // ---- Configuración de pagos ----
 
-test("loadPaymentConfig aplica valores por defecto (900 s, https, sin loopback)", () => {
+test("loadPaymentConfig aplica valores por defecto (360 s, https, sin loopback)", () => {
     const config = loadPaymentConfig({ CODI_API_KEY: "k" });
     assert.equal(config.peyBaseUrl, "https://api.pey.mx");
     assert.equal(config.peyTimeoutMs, 10000);
-    assert.equal(config.paymentExpirationSeconds, 900);
+    assert.equal(config.paymentExpirationSeconds, 360);
     assert.equal(config.peyAllowInsecureLoopback, false);
     assert.equal(config.maxSaleTotalCents, null);
     assert.equal(config.peyApiKey, "k");
